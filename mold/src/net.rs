@@ -1,0 +1,322 @@
+//! The surface of a mesh as a net of places that hang together.
+
+use std::cmp::Reverse;
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
+
+use meshdesk_core::length::long;
+use meshdesk_core::session::{Body, Session};
+use meshdesk_core::shared::shared;
+use meshdesk_core::surface::{Surface, pieces};
+use meshdesk_core::vec3::*;
+
+/// Units: a loose piece that is smaller goes along as a whole.
+const SMALL: f64 = 0.19;
+
+/// Units: a point that is nearer to the surface than this is on it.
+const TOUCHES: f64 = 1e-6;
+
+/// The surface of the mesh with points at the same place counted once.
+pub struct Net {
+    /// For each point the one that stands for all at its place.
+    pub first: Vec<usize>,
+    pub triangles: Vec<[usize; 3]>,
+    /// Per point: its neighbors with how much each counts for how the surface bends.
+    pub near: Vec<Vec<(usize, f64)>>,
+    pub area: Vec<f64>,
+    /// Per point: the others at the ends of the edges of its faces, not of the triangles these are cut into.
+    pub joined: Vec<Vec<usize>>,
+    /// The connected piece of each point, or none for a point without faces.
+    pub piece: Vec<Option<usize>>,
+}
+
+impl Net {
+    pub fn new(session: &Session, unit: f64) -> Net {
+        let co = &session.co;
+        let mut at: HashMap<[i64; 3], usize> = HashMap::new();
+        let place = |p: &V3| p.map(|x| (x / unit * 4e3).round() as i64);
+        let same: Vec<usize> = co.iter().enumerate().map(|(v, p)| *at.entry(place(p)).or_insert(v)).collect();
+        // The one that stands for the mirror image of a place is the twin of the one that stands for it.
+        let mut stands: Vec<usize> = (0..co.len()).collect();
+        for v in 0..co.len() {
+            let first = |v: usize| stands[same[v]];
+            if first(v) == v
+                && let Some(w) = session.twins[v].filter(|&w| w > v && first(w) != w && first(w) != v)
+            {
+                stands[same[w]] = w;
+            }
+        }
+        let first: Vec<usize> = same.into_iter().map(|v| stands[v]).collect();
+        let all = session.triangles_of(Body::Mesh);
+        let triangles: Vec<[usize; 3]> = all
+            .into_iter()
+            .map(|corners| corners.map(|v| first[v]))
+            .filter(|[a, b, c]| a != b && b != c && c != a)
+            .collect();
+        let mut near: Vec<Vec<(usize, f64)>> = vec![Vec::new(); co.len()];
+        let mut area = vec![0.0; co.len()];
+        for &corners in &triangles {
+            for k in 0..3 {
+                let [a, b, c] = [0, 1, 2].map(|l| corners[(k + l) % 3]);
+                let (p, q) = (sub(co[a], co[c]), sub(co[b], co[c]));
+                let wide = norm(cross(p, q));
+                let weight = (dot(p, q) / wide.max(1e-300)).clamp(0.02, 20.0) / 2.0;
+                area[c] += wide / 6.0;
+                for (v, w) in [(a, b), (b, a)] {
+                    match near[v].iter_mut().find(|entry| entry.0 == w) {
+                        Some(entry) => entry.1 += weight,
+                        None => near[v].push((w, weight)),
+                    }
+                }
+            }
+        }
+        let mut piece = vec![None; co.len()];
+        for (corners, own) in triangles.iter().zip(pieces(co, &triangles)) {
+            corners.iter().for_each(|&v| piece[v] = Some(own));
+        }
+        let mut joined: Vec<Vec<usize>> = vec![Vec::new(); co.len()];
+        for (a, b) in session.mesh.edges.iter().map(|&(a, b)| (first[a], first[b])).filter(|(a, b)| a != b) {
+            for (v, w) in [(a, b), (b, a)] {
+                if !joined[v].contains(&w) {
+                    joined[v].push(w);
+                }
+            }
+        }
+        Net { first, triangles, near, area, joined, piece }
+    }
+
+    /// How far each point is from the nearest of some along the edges; no further than `reach`.
+    pub fn far(&self, co: &[V3], from: impl IntoIterator<Item = usize>, reach: f64) -> HashMap<usize, f64> {
+        let mut far: HashMap<usize, f64> = HashMap::new();
+        let mut todo = BinaryHeap::new();
+        // Lengths in the queue are whole numbers of a tiny part of the reach.
+        let whole = |long: f64| (long / reach * 1e12) as u64;
+        for v in from {
+            far.insert(v, 0.0);
+            todo.push(Reverse((0, v)));
+        }
+        while let Some(Reverse((long, v))) = todo.pop() {
+            let own = far[&v];
+            if long > whole(own) {
+                continue;
+            }
+            for &(w, _) in &self.near[v] {
+                let next = own + distance(co[v], co[w]);
+                if next <= reach && far.get(&w).is_none_or(|&old| next < old) {
+                    far.insert(w, next);
+                    todo.push(Reverse((whole(next), w)));
+                }
+            }
+        }
+        far
+    }
+
+    /// The points that hang together among some, group by group.
+    pub fn groups(&self, these: &[usize]) -> Vec<Vec<usize>> {
+        let mut left: HashSet<usize> = these.iter().copied().collect();
+        let mut out = Vec::new();
+        for &v in these {
+            if !left.remove(&v) {
+                continue;
+            }
+            let mut group = vec![v];
+            let mut next = 0;
+            while next < group.len() {
+                for &(w, _) in &self.near[group[next]] {
+                    if left.remove(&w) {
+                        group.push(w);
+                    }
+                }
+                next += 1;
+            }
+            out.push(group);
+        }
+        out
+    }
+
+    /// The points along the edges that follow a line, from its beginning to its end, or once around.
+    pub fn trail(&self, co: &[V3], line: &[V3], closed: bool) -> Option<Vec<usize>> {
+        let used = self.used();
+        let off = |p: V3| {
+            let part = |pair: &[V3]| {
+                let share = share_to(p, pair[0], pair[1]);
+                distance(p, add(pair[0], scale(sub(pair[1], pair[0]), share)))
+            };
+            let last = [*line.last().unwrap_or(&p), line[0]];
+            let all = line.windows(2).map(part).fold(f64::MAX, f64::min);
+            if closed { all.min(part(&last)) } else { all }
+        };
+        let nearest = |p: V3| used.iter().copied().min_by(|&v, &w| distance(co[v], p).total_cmp(&distance(co[w], p)));
+        // Along a closed line it does not matter where exactly one begins, but it has to be on the line.
+        let whole = long(line, true);
+        let on_line = |p: V3| {
+            let reach = nearest(p).map_or(0.0, |v| 2.0 * distance(co[v], p)).max(whole / 16.0);
+            let near = used.iter().copied().filter(|&v| distance(co[v], p) < reach);
+            near.min_by(|&v, &w| off(co[v]).total_cmp(&off(co[w])))
+        };
+        let stops: Vec<usize> = match closed {
+            true => (0..=4).map(|k| on_line(line[k * line.len() / 4 % line.len()])).collect::<Option<_>>()?,
+            false => vec![nearest(line[0])?, nearest(line[line.len() - 1])?],
+        };
+        let long = long(line, false);
+        let mut out = vec![stops[0]];
+        for pair in stops.windows(2) {
+            // An edge counts for more the further it is from the line, measured by its own length.
+            let mut far: HashMap<usize, (f64, usize)> = HashMap::from([(pair[0], (0.0, pair[0]))]);
+            let whole = |far: f64| (far / long * 1e9) as u64;
+            let mut todo = BinaryHeap::from([Reverse((0, pair[0]))]);
+            while let Some(Reverse((counted, v))) = todo.pop() {
+                if v == pair[1] {
+                    break;
+                }
+                let own = far[&v].0;
+                if counted > whole(own) || own > 4.0 * long {
+                    continue;
+                }
+                for &w in &self.joined[v] {
+                    let edge = distance(co[v], co[w]);
+                    let beside = off(co[w]) / edge.max(1e-300);
+                    let next = own + edge * (1.0 + 20.0 * beside * beside);
+                    if far.get(&w).is_none_or(|&(old, _)| next < old) {
+                        far.insert(w, (next, v));
+                        todo.push(Reverse((whole(next), w)));
+                    }
+                }
+            }
+            let mut back = vec![pair[1]];
+            while let Some(&last) = back.last().filter(|&&last| last != pair[0]) {
+                back.push(far.get(&last)?.1);
+            }
+            out.extend(back.into_iter().rev().skip(1));
+        }
+        if closed {
+            out.pop();
+        }
+        let mut once = HashSet::new();
+        out.iter().all(|v| once.insert(*v)).then_some(out)
+    }
+
+    /// Whether each point is on the larger side of a line that closes off a part of the piece it is on.
+    pub fn outside(&self, line: &[usize]) -> Vec<bool> {
+        let mut seen = vec![false; self.piece.len()];
+        line.iter().for_each(|&v| seen[v] = true);
+        let own: HashSet<Option<usize>> = line.iter().map(|&v| self.piece[v]).collect();
+        let mut best = (0.0, Vec::new());
+        for v in self.used().into_iter().filter(|&v| own.contains(&self.piece[v])) {
+            if std::mem::replace(&mut seen[v], true) {
+                continue;
+            }
+            let mut these = vec![v];
+            let mut next = 0;
+            while next < these.len() {
+                for &w in &self.joined[these[next]] {
+                    if !std::mem::replace(&mut seen[w], true) {
+                        these.push(w);
+                    }
+                }
+                next += 1;
+            }
+            let area = these.iter().map(|&v| self.area[v]).sum::<f64>();
+            if area > best.0 {
+                best = (area, these);
+            }
+        }
+        let mut out = vec![false; self.piece.len()];
+        best.1.into_iter().for_each(|v| out[v] = true);
+        out
+    }
+
+    /// The point next to one of a line on its outer side; where there are several, the one most straight away from it.
+    pub fn beside(&self, co: &[V3], line: &[usize], k: usize, closed: bool, outside: &[bool]) -> Option<usize> {
+        let count = line.len();
+        let (last, next) = match closed {
+            true => ((k + count - 1) % count, (k + 1) % count),
+            false => (k.saturating_sub(1), (k + 1).min(count - 1)),
+        };
+        let along = unit(sub(co[line[next]], co[line[last]]));
+        let askew = |v: usize| dot(unit(sub(co[v], co[line[k]])), along).abs();
+        let others = self.joined[line[k]].iter().copied().filter(|&v| outside[v]);
+        others.min_by(|&v, &w| askew(v).total_cmp(&askew(w)))
+    }
+
+    /// The points that are on faces, each place once.
+    pub fn used(&self) -> Vec<usize> {
+        (0..self.piece.len()).filter(|&v| self.piece[v].is_some()).collect()
+    }
+
+    /// The pieces that none of the given places is on, with their points.
+    pub fn loose(&self, bent: impl Fn(usize) -> bool) -> BTreeMap<usize, Vec<usize>> {
+        let mut out: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for v in self.used().into_iter().filter(|&v| !bent(v)) {
+            out.entry(self.piece[v].unwrap_or(0)).or_default().push(v);
+        }
+        out
+    }
+}
+
+/// The surface that loose pieces go along with.
+pub struct Under<'a> {
+    co: &'a [V3],
+    surface: Surface,
+    /// Its points, each with how much of the surface is its.
+    points: Vec<(usize, f64)>,
+    /// How much a point has on average.
+    usual: f64,
+    unit: f64,
+}
+
+impl<'a> Under<'a> {
+    pub fn new(net: &Net, co: &'a [V3], on: impl Fn(usize) -> bool, unit: f64) -> Under<'a> {
+        let own: Vec<[usize; 3]> = net.triangles.iter().copied().filter(|t| t.iter().all(|&v| on(v))).collect();
+        let points: BTreeSet<usize> = own.iter().flatten().copied().collect();
+        let points: Vec<(usize, f64)> = points.into_iter().map(|v| (v, net.area[v])).collect();
+        let usual = points.iter().map(|point| point.1).sum::<f64>() / points.len().max(1) as f64;
+        Under { co, surface: Surface::new(co, own.into_iter(), unit), points, usual, unit }
+    }
+
+    /// How the nearest place moves.
+    pub fn nearest(&self, v: usize, by: &[V3]) -> V3 {
+        self.surface.hit(self.co[v], ZERO).spot.of(by)
+    }
+
+    /// How the surface around a point moves. The further off it is the more of it counts, as the nearest place jumps
+    /// from one side of a hollow to the other between points that are far off.
+    fn around(&self, v: usize, by: &[V3]) -> V3 {
+        let hit = self.surface.hit(self.co[v], ZERO);
+        let near = hit.spot.of(by);
+        if !hit.distance.is_finite() || hit.distance < TOUCHES * self.unit {
+            return near;
+        }
+        let reach = 2.0 * hit.distance;
+        let weight = |far: f64| (1.0 / far - 1.0 / reach).powi(2);
+        // Where no point is within reach the nearest place is all there is; it counts as much as one point does.
+        let mut whole = self.usual * weight(hit.distance);
+        let mut sum = scale(near, whole);
+        for &(w, area) in &self.points {
+            let far = distance(self.co[v], self.co[w]);
+            if far < reach {
+                let much = area * weight(far);
+                sum = add(sum, scale(by[w], much));
+                whole += much;
+            }
+        }
+        scale(sum, 1.0 / whole)
+    }
+
+    /// How the points of a loose piece move: each with the surface around it, a small piece as a whole.
+    pub fn along(&self, piece: &[usize], by: &[V3]) -> Vec<V3> {
+        let moves: Vec<V3> = shared(piece, 256, |&v, out| out.push(self.around(v, by)));
+        let (low, high) = span(piece.iter().map(|&v| self.co[v]));
+        if distance(low, high) >= SMALL * self.unit {
+            return moves;
+        }
+        let mean = scale(moves.iter().fold(ZERO, |sum, &by| add(sum, by)), 1.0 / piece.len().max(1) as f64);
+        vec![mean; piece.len()]
+    }
+}
+
+/// The corners of the box around some places.
+pub fn span(points: impl Iterator<Item = V3>) -> (V3, V3) {
+    points.fold(([f64::MAX; 3], [f64::MIN; 3]), |(low, high), p| {
+        ([0, 1, 2].map(|k| low[k].min(p[k])), [0, 1, 2].map(|k| high[k].max(p[k])))
+    })
+}

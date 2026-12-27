@@ -1,0 +1,11 @@
+[package]
+name = "meshdesk-knit"
+description = "Make faces on a source from a plan of points, lines and regions."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+meshdesk-core.workspace = true
+serde_json.workspace = true

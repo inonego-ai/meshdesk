@@ -1,0 +1,12 @@
+[package]
+name = "meshdesk-desk"
+description = "Open a mesh, look at it, name and lock parts of it, and save it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+meshdesk-core.workspace = true
+png = "0.18"
+serde_json.workspace = true

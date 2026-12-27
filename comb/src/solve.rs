@@ -1,0 +1,181 @@
+//! The places of all free points of an area.
+//!
+//! One system holds everything the points shall come to: the flow of all lines, the thickness of narrow bands, and the
+//! places the points are held on (`flow`). The points go there without breaking anything (`meshdesk_core::aim`), and
+//! what was broken before comes apart on the way (`tidy`).
+
+use std::collections::BTreeMap;
+
+use meshdesk_core::aim::{Aim, OnRails, Rail, Reached, STAY, TURNS, Within};
+use meshdesk_core::faces::{Faults, Parts};
+use meshdesk_core::limits::FIRM;
+use meshdesk_core::system::{ALL, M3, System, part, scaled};
+use meshdesk_core::vec3::*;
+
+use crate::area::Area;
+use crate::curve::{THIRD, stiffness};
+use crate::outline::{settled, thickness};
+
+/// Cells: shorter waves than this go from lines, outlines and thicknesses.
+pub const WAVES: f64 = 8.0;
+/// Cells: how short waves in the form have to be to go.
+const FORM: f64 = 4.0;
+/// How many rings around what is broken are laid anew at most.
+const RINGS: usize = 4;
+/// How many edges may run through faces for that. Where there are more, too little is left around them that says how
+/// the form goes on, and it would get lost.
+const TANGLED: usize = 50;
+
+/// What holds each free point: the place, and the directions in which it is held there.
+type Holds = BTreeMap<usize, (V3, M3)>;
+
+/// What the free points are held on, and the outlines of openings.
+fn held(area: &Area, co: &[V3], free: &[usize], hold: f64, system: &System) -> (Holds, Vec<Rail>, OnRails) {
+    let session = area.session;
+    let size = &area.size;
+    let normal = session.mesh.normals(co);
+    let mut hold_on: Holds = BTreeMap::new();
+    for &v in free {
+        let hit = area.reference.nearest(v, co[v], normal[v]);
+        hold_on.insert(v, (hit.place, part(hit.normal, false)));
+    }
+    let mut rails: Vec<Rail> = Vec::new();
+    let mut on = vec![None; system.points.len()];
+    for chain in &area.flow.chains {
+        let own: Vec<V3> = chain.points.iter().map(|&v| co[v]).collect();
+        let line = if chain.opening { settled(&own, chain.closed) } else { own };
+        let n = line.len();
+        for (i, &v) in chain.points.iter().enumerate() {
+            let Some(seat) = system.seat[v] else { continue };
+            let (before, after) =
+                if chain.closed { ((i + n - 1) % n, (i + 1) % n) } else { (i.saturating_sub(1), (i + 1).min(n - 1)) };
+            let along = if chain.opening { ZERO } else { unit(sub(line[after], line[before])) };
+            hold_on.insert(v, (line[i], part(along, true)));
+            if chain.opening && !seat.image {
+                // A row stands for its image too.
+                let both = if system.paired[seat.row] { 2.0 } else { 1.0 };
+                on[seat.row] = Some((rails.len(), both * FIRM * hold / size[v].powi(2)));
+            }
+        }
+        if chain.opening {
+            rails.push(Rail { line, closed: chain.closed });
+        }
+    }
+    (hold_on, rails, on)
+}
+
+/// The flow of an area.
+fn flow(area: &Area, co: &[V3], free: &[usize]) -> Aim {
+    let session = area.session;
+    let (mesh, size, flow) = (&session.mesh, &area.size, &area.flow);
+    let hold = stiffness(WAVES) / stiffness(FORM);
+    let mut system = System::starting(session, co, free);
+    let mut on_rail = vec![false; mesh.count];
+    for chain in &flow.chains {
+        for &v in &chain.points {
+            on_rail[v] |= chain.opening && system.seat[v].is_some();
+        }
+    }
+
+    let (hold_on, rails, on) = held(area, co, free, hold, &system);
+    // The flow: every four points in a row change evenly.
+    for run in &flow.lines {
+        let n = run.items.len();
+        let starts = if run.closed && n >= 4 { n } else { n.saturating_sub(3) };
+        for i in 0..starts {
+            let four = [0, 1, 2, 3].map(|k| run.items[(i + k) % n]);
+            let cell = four.iter().map(|&v| size[v].powi(2)).sum::<f64>() / 4.0;
+            system.relate(&four, &THIRD, &scaled(&ALL, stiffness(WAVES) / cell), ZERO);
+        }
+    }
+    // The thickness of narrow bands.
+    for (a, b, way) in thickness(flow, co, |v| system.seat[v].is_some()) {
+        let weight = hold / ((size[a] + size[b]) / 2.0).powi(2);
+        system.relate(&[a, b], &[-1.0, 1.0], &scaled(&ALL, weight), way);
+    }
+    // The form: each point stays on its place, or, where it is loose, with its neighbors.
+    for (v, (place, directions)) in hold_on {
+        let cell = size[v].powi(2);
+        let weak = scaled(&ALL, (1.0 + hold * area.margin[v].powi(2)) / cell);
+        let firm = scaled(&directions, hold / cell);
+        if on_rail[v] || !area.reference.loose[v] {
+            system.relate(&[v], &[1.0], &weak, co[v]);
+            system.relate(&[v], &[1.0], &firm, place);
+            continue;
+        }
+        let near = &mesh.neighbors[v];
+        let points: Vec<usize> = [v].into_iter().chain(near.iter().copied()).collect();
+        let share = 1.0 / near.len() as f64;
+        let shares: Vec<f64> = [1.0].into_iter().chain(near.iter().map(|_| -share)).collect();
+        let middle = scale(near.iter().fold(ZERO, |sum, &w| add(sum, co[w])), share);
+        system.relate(&points, &shares, &scaled(&ALL, hold / cell), sub(co[v], middle));
+    }
+    // Off its form a point is held so much firmer than in the flow.
+    Aim::new(system, hold, rails, on)
+}
+
+/// Where the free points of the area belong, with both halves of a mirrored mesh alike.
+///
+/// Parts that are looped through each other do not come apart bit by bit: what frees one of them drives the other in
+/// deeper. So as long as something is broken, the points there are laid anew between those around them, further around
+/// each time that does not help, and all start again from there.
+pub fn tidy(area: &Area, free: &[usize]) -> Result<Reached, String> {
+    let mut best = once(area, &area.session.co, free)?;
+    let mut left = Broken::new(area, &best.co)?;
+    let mut rings = 0;
+    while left.count != [0; 3] && left.count[0] <= TANGLED && !best.short && rings < RINGS {
+        let next = once(area, &laid(area, &best.co, free, &left.points, rings)?, free)?;
+        let now = Broken::new(area, &next.co)?;
+        if now.count < left.count {
+            (best, left, rings) = (next, now, 0);
+        } else {
+            rings += 1;
+        }
+    }
+    Ok(best)
+}
+
+/// What is broken in an area.
+struct Broken {
+    /// How many edges run through a face, faces are turned over and quads folded: the first counts most.
+    count: [usize; 3],
+    /// The points of all that.
+    points: Vec<bool>,
+}
+
+impl Broken {
+    fn new(area: &Area, co: &[V3]) -> Result<Broken, String> {
+        let mesh = &area.session.mesh;
+        let faults = Faults::new(mesh, co, &area.moving);
+        let parts = Parts::new(mesh, &area.moving);
+        let mut points = parts.around(&parts.through(co)?);
+        faults.over.iter().flatten().for_each(|&v| points[v] = true);
+        faults.folded.iter().flat_map(|fold| fold.quad).for_each(|v| points[v] = true);
+        Ok(Broken { count: [faults.crossed.len(), faults.over.len(), faults.folded.len()], points })
+    }
+}
+
+/// The places with the free ones of `these` points, and so many rings around them, spread evenly between the others.
+fn laid(area: &Area, co: &[V3], free: &[usize], these: &[bool], rings: usize) -> Result<Vec<V3>, String> {
+    let (session, mesh) = (area.session, &area.session.mesh);
+    let these = (0..rings).fold(these.to_vec(), |these, _| mesh.spread(&these));
+    let points: Vec<usize> = free.iter().copied().filter(|&v| these[v]).collect();
+    let mut system = System::starting(session, co, &points);
+    for &v in &points {
+        // An edge between two of them counts once, as any other.
+        let once = |&&w: &&usize| system.seat[w].is_none() || v < w;
+        let beside: Vec<usize> = mesh.neighbors[v].iter().filter(once).copied().collect();
+        for w in beside {
+            system.relate(&[v, w], &[1.0, -1.0], &ALL, ZERO);
+        }
+    }
+    let order = system.order();
+    let ways = system.factored(&vec![STAY; system.points.len()], &system.open, &order)?.solve(&system.right);
+    Ok(session.mirrored(system.places(&ways)))
+}
+
+/// Where the free points come to from the places `opened`.
+fn once(area: &Area, opened: &[V3], free: &[usize]) -> Result<Reached, String> {
+    let (session, size, moving) = (area.session, &area.size, &area.moving);
+    Within { session, size, moving, opened, shapes: true, turns: TURNS }.reach(&flow(area, opened, free))
+}

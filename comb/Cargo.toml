@@ -1,0 +1,10 @@
+[package]
+name = "meshdesk-comb"
+description = "Tidy the edge flow of an existing quad mesh by moving its points."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+meshdesk-core.workspace = true

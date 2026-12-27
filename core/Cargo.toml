@@ -1,0 +1,11 @@
+[package]
+name = "meshdesk-core"
+description = "The working folder that all sections share, its history, and what they compute with."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+crc32fast = "1.5"
+serde_json.workspace = true
