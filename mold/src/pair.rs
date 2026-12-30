@@ -27,6 +27,8 @@ pub struct Pairs {
     pub edges: Vec<Vec<usize>>,
     /// The openings that only the mesh has: the points along the edge, each with the one beside it on the skin.
     pub lone: Vec<(String, Vec<(usize, usize)>)>,
+    /// Openings that only the mesh has, without a row of edges around them.
+    pub rowless: Vec<String>,
     /// Names that only one of the two has.
     pub alone: Vec<String>,
     /// Points that are in an opening on only one of the two, by their names.
@@ -139,8 +141,12 @@ pub fn pairs(rules: &Rules, mesh: &Marked, source: &Marked, cell: f64) -> Result
 
     for (name, rings) in &mesh.finds.rings {
         let Some(others) = source.finds.ring(name) else {
-            let row = |ring: &Ring| Some((name.clone(), mesh.form.band(net, &ring.points)?));
-            out.lone.extend(rings.iter().filter_map(row));
+            for ring in rings {
+                match mesh.form.band(net, &ring.points) {
+                    Some(row) => out.lone.push((name.clone(), row)),
+                    None => out.rowless.push(name.clone()),
+                }
+            }
             continue;
         };
         let is_outer = |course: &Course| matches!(course, Course::Outer(rim) if rim == name);

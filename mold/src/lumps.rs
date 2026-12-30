@@ -33,7 +33,7 @@ pub fn lumps<'a>(
 ) -> (Lumps<'a>, Vec<String>) {
     let (mut out, mut said) = (Lumps::new(), Vec::new());
     for (name, places) in &rules.lumps {
-        let lacking = |marked: &Marked| places.iter().find(|place| marked.finds.point(place).is_none()).cloned();
+        let lacking = |marked: &Marked| places.iter().find(|place| !marked.finds.has(place)).cloned();
         if let Some((of, lacking)) = [mesh, source].iter().find_map(|of| Some((of, lacking(of)?))) {
             let on = of.body.name();
             said.push(format!("{name}: {lacking} is not marked on the {on}, so it is put on like the skin around it"));
@@ -80,8 +80,7 @@ fn patch(marked: &Marked, places: &[V3]) -> Patch {
 
 /// The places around a part, on every side that has them all.
 fn corners(marked: &Marked, names: &[String]) -> Vec<Vec<V3>> {
-    let of = |name: &String| marked.finds.point(name).map(|spots| spots.iter().map(|spot| marked.at(spot)).collect());
-    let all: Option<Vec<Vec<V3>>> = names.iter().map(of).collect();
+    let all: Option<Vec<Vec<V3>>> = names.iter().map(|name| marked.finds.places(name, marked.form.co)).collect();
     let all = all.unwrap_or_default();
     let sides = all.iter().map(Vec::len).min().unwrap_or(0);
     (0..sides).map(|side| all.iter().map(|places| places[side]).collect()).collect()

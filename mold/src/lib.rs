@@ -192,6 +192,10 @@ fn measure(args: &Args) -> Result<Vec<String>, String> {
             said.extend(measured(&marked, &rules, &ranges));
         }
     }
+    said.extend(marked::waiting(&session, &rules));
+    if said.is_empty() {
+        said.push("no points are marked yet; pick them with meshdesk mold mark --at".into());
+    }
     Ok(said)
 }
 
@@ -293,18 +297,6 @@ fn move_point(args: &Args) -> Result<Vec<String>, String> {
     let far = by.iter().map(|&by| norm(by)).fold(0.0, f64::max) / unit;
     let count = by.iter().filter(|&&by| norm(by) > 1e-6 * unit).count();
 
-    let shape = match edit.shape == edit.co {
-        true => co.clone(),
-        false => spread::carried(&edit, &by, &edit.shape, &edit.mesh.normals(&edit.shape), REACH * unit),
-    };
-    // What the mesh was made on goes along, so that it still can be kept on it. Another model stays what it is.
-    let goes = edit.on_source();
-    let source = edit.source.as_ref().map(|source| match goes {
-        Some(true) => {
-            spread::carried(&edit, &by, &source.co, &normals(&source.co, &source.triangles), REACH * unit)
-        }
-        _ => source.co.clone(),
-    });
     let mut said: Vec<String> = Vec::new();
     for pull in moves.pulls.iter().filter(|pull| pull.side == 0 && norm(pull.by) > 1e-4 * unit) {
         let frame = &marked.form.frame;
@@ -335,6 +327,23 @@ fn move_point(args: &Args) -> Result<Vec<String>, String> {
     said.extend(of_way);
     said.extend(moves.said);
     said.extend(spread.said);
+    if count == 0 {
+        said.push("nothing moved; the mesh is as it was".into());
+        return Ok(said);
+    }
+
+    let shape = match edit.shape == edit.co {
+        true => co.clone(),
+        false => spread::carried(&edit, &by, &edit.shape, &edit.mesh.normals(&edit.shape), REACH * unit),
+    };
+    // What the mesh was made on goes along, so that it still can be kept on it. Another model stays what it is.
+    let goes = edit.on_source();
+    let source = edit.source.as_ref().map(|source| match goes {
+        Some(true) => {
+            spread::carried(&edit, &by, &source.co, &normals(&source.co, &source.triangles), REACH * unit)
+        }
+        _ => source.co.clone(),
+    });
     said.extend(goes.map(|goes| match goes {
         true => "the source goes along, as the mesh lies on it".to_string(),
         false => "the source stays as it is, as the mesh does not lie on it".to_string(),

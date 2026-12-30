@@ -135,7 +135,8 @@ impl Net {
         out
     }
 
-    /// The points along the edges that follow a line, from its beginning to its end, or once around.
+    /// The points along the edges that follow a line, from its beginning to its end, or once around. Around what is
+    /// smaller than a face there are none.
     pub fn trail(&self, co: &[V3], line: &[V3], closed: bool) -> Option<Vec<usize>> {
         let used = self.used();
         let off = |p: V3| {
@@ -194,7 +195,8 @@ impl Net {
             out.pop();
         }
         let mut once = HashSet::new();
-        out.iter().all(|v| once.insert(*v)).then_some(out)
+        let around = !closed || out.len() > 2;
+        (around && out.iter().all(|v| once.insert(*v))).then_some(out)
     }
 
     /// Whether each point is on the larger side of a line that closes off a part of the piece it is on.

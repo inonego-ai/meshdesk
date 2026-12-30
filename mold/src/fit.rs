@@ -114,7 +114,7 @@ fn pockets(
         found.extend(row.iter().flat_map(|&(v, next)| [v, next]));
     }
     for whole in &rules.wholes {
-        let rings = mesh.finds.ring(&whole.with).filter(|_| pairs.edges.is_empty() && pairs.lone.is_empty());
+        let rings = mesh.finds.ring(&whole.with).filter(|_| pairs.rowless.contains(&whole.with));
         let lacking = std::iter::once(&whole.with).chain(&whole.span).find(|name| !mesh.finds.has(name));
         let these = match (selected(session, net, &whole.name), rings) {
             (Some(these), _) => these,
@@ -341,6 +341,14 @@ pub fn fit(edit: &mut Edit, rules: &Rules) -> Result<Fitted, String> {
     lone.dedup();
     said.extend(lone.iter().map(|name| {
         format!("{name}: closed on the source or not marked there, so it goes along with the skin around it")
+    }));
+    let mut rowless = pairs.rowless.clone();
+    rowless.dedup();
+    said.extend(rowless.iter().map(|name| {
+        format!(
+            "{name}: closed on the source or not marked there, and no row of edges goes around it on the mesh where \
+             its ends are marked, so its edge is put on like the skin around it. Look with meshdesk view --marks mold"
+        )
     }));
     if !pairs.swallowed.is_empty() {
         let names = pairs.swallowed.join(", ");

@@ -61,9 +61,9 @@ The mesh keeps its faces and takes the shape of the source. Both have to be mark
 1. `open` the mesh with `--source`, the model it shall look like.
 2. Mark the mesh as above, with all points and lines that the sheet asks for to fit.
 3. Draw the source with `view --on source`, and mark it in these pictures; `mark` knows from the picture which of the
-   two is meant. Where the source looks another way than the mesh, give its front once: `mark --front +x`. All
-   pictures are turned from the front of the mesh until `fit`, so for such a source find the `--yaw` that shows its
-   side and its front.
+   two is meant. Where the source looks another way than the mesh, give its front with the first of them:
+   `--front +x`. All pictures are turned from the front of the mesh until `fit`, so for such a source find the `--yaw`
+   that shows its side and its front.
 4. Look at the points of both: `view --marks mold` and `view --on source --marks mold`. **All depends on these.** Names
    are on one side only, so turn it with `--yaw` until you see them.
 5. `fit`, then look with `view --compare`, from the front, the side and close up on each opening. Where the mesh has
@@ -117,6 +117,7 @@ meshdesk save --out other_mesh.obj --work w
 | `the mesh was fitted before ...` | fitting starts from the mesh as it is. `undo` the earlier one, change the marks and `fit` once |
 | `<rows>: the mesh has no <n> regular rows ...` | the lines are not marked along edges of the mesh, often on the wrong edge of a rim. `undo`, mark them again and `fit` again; there is no such part to lock |
 | `<name>: closed on the source or not marked there, so it goes along with the skin around it` | right for a shut opening; otherwise mark it on the source |
+| `<name>: ... no row of edges goes around it on the mesh` | its edge is not kept as a line. `undo`, pick its ends again right on the edge, and `fit` again |
 | `marked on only one of the two, so left out` | these points did nothing |
 | `in an opening on one of the two and beside it on the other, so left out` | right where an opening is much larger on one of the two; the rest holds the skin there |
 | `the two sides of the mesh stay alike ..., but the rules have no middle` | the source may stand a little askew; the message says what to do |
@@ -160,8 +161,9 @@ meshdesk save --out other_mesh.obj --work w
 ## Measuring
 
 `measure` prints for the points of a `ratio` the share of the way from one end to the other, and how far before the
-straight line between them the point is (behind it with a minus); for each rim how wide and high it is; and for all
-other points how far to the front, up and out they are from the first point of the unit.
+straight line between them the point is (behind it with a minus); for each rim how wide and high it is; and for every
+point how far to the front and up it is from the first point of the unit, and how far out from the middle if there is one
+on each side.
 
 `--against <file>` compares the shares with a range for each, from lines `<point> <low> <high>`. Such a file is yours
 to make: measure a few models that look right. Names in it that no `ratio` of the rules has are listed.

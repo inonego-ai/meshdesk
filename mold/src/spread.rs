@@ -159,24 +159,22 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
     }
 
     // What is given, what stays and what is free.
-    let locked = |v: usize| session.locked[v];
+    let mut stands = vec![false; count];
+    (0..count).filter(|&v| session.locked[v]).for_each(|v| stands[net.first[v]] = true);
+    // One on the spot of a locked one stays with it.
+    let locked = |v: usize| stands[net.first[v]];
     let mut by = vec![ZERO; count];
     for v in used.iter().copied() {
         if let Some(k) = carried[v] {
             by[v] = carriers[k].of(co[v]);
         }
     }
-    let stuck = |v: usize| locked(v) && by[net.first[v]] != ZERO;
-    let held_back = (0..count).filter(|&v| stuck(v)).count();
+    let stuck = |v: usize| locked(v) && by[v] != ZERO;
+    let held_back = used.iter().filter(|&&v| stuck(v)).count();
     if held_back > 0 {
-        return Err(held(session, &format!("{held_back} points that go along with it"), stuck));
+        return Err(held(session, &format!("{held_back} points that go along with it"), |v| stuck(net.first[v])));
     }
-    let stands: Vec<bool> = {
-        let mut stands = vec![false; count];
-        (0..count).filter(|&v| locked(v)).for_each(|v| stands[net.first[v]] = true);
-        stands
-    };
-    let is_free = |v: usize| bent(v) && !hangs[v] && carried[v].is_none() && !stands[v] && near.contains_key(&v);
+    let is_free = |v: usize| bent(v) && !hangs[v] && carried[v].is_none() && !locked(v) && near.contains_key(&v);
     let free: Vec<usize> = used.iter().copied().filter(|&v| is_free(v)).collect();
     // An edge need not be told where to go when the surface inside of it does: that says more exactly how the surface
     // beside it bends.
@@ -192,11 +190,11 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
         let corners = pull.spot.corners;
         let on: Vec<usize> = on(&pull.spot).collect();
         if pull.by != ZERO && on.iter().all(|&v| locked(v)) {
-            return Err(held(session, &pull.name, |v| on.contains(&v)));
+            return Err(held(session, &pull.name, |v| on.iter().any(|&w| net.first[w] == net.first[v])));
         }
         if pull.by != ZERO && on.iter().any(|&v| locked(v)) {
             partly.insert(pull.name.as_str());
-            stay.extend(on.iter().copied().filter(|&v| locked(v)));
+            stay.extend(on.iter().copied().filter(|&v| locked(v)).map(|v| net.first[v]));
         }
         let alone = rules.middle && !moves.pulls.iter().any(|other| other.name == pull.name && other.side != pull.side);
         given.push((corners.map(|v| net.first[v]), pull.spot.parts, pull.by, alone));
@@ -238,7 +236,7 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
         for (corners, parts, target, alone) in &given {
             let kept = corners.iter().copied().zip(*parts);
             // The share of what cannot follow is not to be made up for by the others.
-            let follows = |v: usize| carried[v].is_none() && !hangs[v] && !stands[v];
+            let follows = |v: usize| carried[v].is_none() && !hangs[v] && !locked(v);
             let kept: Vec<(usize, f64)> = kept.filter(|&(v, _)| follows(v)).collect();
             let whole: f64 = kept.iter().map(|kept| kept.1).sum();
             if whole < SLIGHT || !kept.iter().any(|kept| is_free(kept.0)) {
@@ -260,7 +258,7 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
         free.iter().for_each(|&v| by[v] = sub(placed[v], system.from[v]));
     }
 
-    let hanging: Vec<usize> = used.iter().copied().filter(|&v| hangs[v] && !stands[v]).collect();
+    let hanging: Vec<usize> = used.iter().copied().filter(|&v| hangs[v] && !locked(v)).collect();
     let moves = net.even(session, &hanging, &by, &[])?;
     hanging.iter().zip(moves).for_each(|(&v, moved)| by[v] = moved);
 
@@ -274,7 +272,8 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
     let by = (0..count).map(|v| if locked(v) { ZERO } else { by[net.first[v]] }).collect();
     let carried = (0..count).map(|v| carried[net.first[v]].is_some()).collect();
     let locks = (!partly.is_empty()).then(|| {
-        let (names, locks) = (Vec::from_iter(partly).join(", "), session.locks_on(|v| stay.contains(&v)).join(","));
+        let names = Vec::from_iter(partly).join(", ");
+        let locks = session.locks_on(|v| session.locked[v] && stay.contains(&net.first[v])).join(",");
         format!(
             "partly on points that stay, as they are locked by {locks}: {names}. The surface beside them bends \
              sharply; to have all go as told, meshdesk undo, then meshdesk unlock {locks}"
