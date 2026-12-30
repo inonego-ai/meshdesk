@@ -9,13 +9,13 @@ mod report;
 mod solve;
 
 use area::Area;
-use meshdesk_core::aim::Reached;
 use meshdesk_core::args::{Args, Command, Section, WORK};
 use meshdesk_core::change::Edit;
 use meshdesk_core::faces::Worse;
 use meshdesk_core::mesh::steps;
 use meshdesk_core::session::{Marks, Region, Session};
 use meshdesk_core::vec3::*;
+use meshdesk_solve::aim::Reached;
 use report::{KINDS, LEGEND, Report};
 
 /// The name of the section, and of what it keeps in the folder.

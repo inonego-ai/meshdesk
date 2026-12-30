@@ -13,7 +13,7 @@ use meshdesk_core::change::{Edit, Rebuilt};
 use meshdesk_core::mesh::{Edge, Mesh, key, steps};
 use meshdesk_core::session::Session;
 use meshdesk_core::vec3::*;
-use meshdesk_core::way::toward;
+use meshdesk_solve::way::toward;
 
 use crate::check;
 

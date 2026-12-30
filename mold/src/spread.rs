@@ -4,11 +4,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::f64::consts::PI;
 
+use meshdesk_core::matrix::{ALL, M3, part, scaled};
 use meshdesk_core::session::{Body, Session};
 use meshdesk_core::shared::shared;
 use meshdesk_core::surface::{Spot, Surface};
-use meshdesk_core::system::{ALL, M3, System, part, scaled};
 use meshdesk_core::vec3::*;
+use meshdesk_solve::system::System;
 
 use crate::follow::{Moves, Opening, Pull};
 use crate::marked::Marked;

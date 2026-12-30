@@ -4,11 +4,12 @@ use std::cmp::Reverse;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use meshdesk_core::length::long;
+use meshdesk_core::matrix::{ALL, scaled};
 use meshdesk_core::session::{Body, Session};
 use meshdesk_core::shared::shared;
 use meshdesk_core::surface::{Surface, pieces};
-use meshdesk_core::system::{ALL, System, scaled};
 use meshdesk_core::vec3::*;
+use meshdesk_solve::system::System;
 
 /// Units: a loose piece that is smaller goes along as a whole.
 const SMALL: f64 = 0.19;

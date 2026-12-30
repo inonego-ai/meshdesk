@@ -1,4 +1,4 @@
-//! meshdesk: the sections of one program. Each has its own folder and knows the core, but not the others.
+//! meshdesk: the sections of one program. Each has its own folder and knows the core and what solves, not the others.
 
 use meshdesk_core::args::{Section, run};
 

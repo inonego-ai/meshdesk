@@ -1,0 +1,10 @@
+[package]
+name = "meshdesk-solve"
+description = "The way of the points of a mesh to where they shall be without breaking it."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+meshdesk-core.workspace = true

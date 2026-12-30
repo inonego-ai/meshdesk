@@ -8,4 +8,5 @@ publish.workspace = true
 
 [dependencies]
 meshdesk-core.workspace = true
+meshdesk-solve.workspace = true
 serde_json.workspace = true

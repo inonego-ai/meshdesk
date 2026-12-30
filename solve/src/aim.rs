@@ -10,13 +10,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::balance::{Bound, balanced};
-use crate::faces::{Among, OVER, Parts, Through};
 use crate::factor::{Factor, Order};
 use crate::limits::{GAP, LESS, Limit, NEAR, Name, PUSH, corners, folds, gaps, met, tangles, turns};
-use crate::mesh::{Edge, steps};
-use crate::session::Session;
-use crate::system::{M3, System, part, scaled, times};
-use crate::vec3::*;
+use crate::system::System;
+use meshdesk_core::faces::{Among, OVER, Parts, Through};
+use meshdesk_core::matrix::{M3, part, scaled, times};
+use meshdesk_core::mesh::{Edge, steps};
+use meshdesk_core::session::Session;
+use meshdesk_core::vec3::*;
 
 /// For a row that cannot go anywhere.
 pub const STAY: M3 = [ZERO; 3];

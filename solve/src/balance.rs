@@ -4,9 +4,9 @@ use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use crate::factor::{Factor, Half};
-use crate::shared::shared;
-use crate::system::{M3, times};
-use crate::vec3::*;
+use meshdesk_core::matrix::{M3, times};
+use meshdesk_core::shared::shared;
+use meshdesk_core::vec3::*;
 
 use crate::limits::Name;
 

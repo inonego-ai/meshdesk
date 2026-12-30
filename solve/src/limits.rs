@@ -5,11 +5,11 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
-use crate::boxes::{Boxes, span};
-use crate::faces::{Among, BENT, FLAT, Fold, Parts, Through, halves, quads};
-use crate::mesh::{Edge, Mesh, face_area, key, steps};
-use crate::shared::shared;
-use crate::vec3::*;
+use meshdesk_core::boxes::{Boxes, span};
+use meshdesk_core::faces::{Among, BENT, FLAT, Fold, Parts, Through, halves, quads};
+use meshdesk_core::mesh::{Edge, Mesh, face_area, key, steps};
+use meshdesk_core::shared::shared;
+use meshdesk_core::vec3::*;
 
 /// Degrees: the widest a corner of a face may be, a little inside what counts as pressed flat.
 const WIDE: f64 = FLAT - 1.0;

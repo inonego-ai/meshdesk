@@ -1,5 +1,5 @@
 [workspace]
-members = ["core", "desk", "comb", "mold", "knit"]
+members = ["core", "solve", "desk", "comb", "mold", "knit"]
 
 [workspace.package]
 version = "0.1.0"
@@ -7,9 +7,10 @@ edition = "2024"
 license = "MIT"
 publish = false
 
-# A section has only the core here, never another section.
+# A section has only the core and what solves here, never another section.
 [workspace.dependencies]
 meshdesk-core = { path = "core" }
+meshdesk-solve = { path = "solve" }
 serde_json = { version = "1.0", features = ["float_roundtrip", "preserve_order"] }
 
 [package]

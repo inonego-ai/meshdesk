@@ -1,11 +1,12 @@
 //! The way of the points to where they shall lie, without breaking the mesh.
 
 use crate::aim::{Aim, TURNS, Within};
-use crate::faces::Faults;
-use crate::mesh::Mesh;
-use crate::session::Session;
-use crate::system::{ALL, System, scaled};
-use crate::vec3::*;
+use crate::system::System;
+use meshdesk_core::faces::Faults;
+use meshdesk_core::matrix::{ALL, scaled};
+use meshdesk_core::mesh::Mesh;
+use meshdesk_core::session::Session;
+use meshdesk_core::vec3::*;
 
 /// How much more it counts that points lie beside each other as they shall than where they lie: where something is in
 /// the way, those around it give way too.

@@ -280,6 +280,7 @@ name = "meshdesk-comb"
 version = "0.1.0"
 dependencies = [
  "meshdesk-core",
+ "meshdesk-solve",
 ]
 
 [[package]]
@@ -306,6 +307,7 @@ name = "meshdesk-knit"
 version = "0.1.0"
 dependencies = [
  "meshdesk-core",
+ "meshdesk-solve",
  "serde_json",
 ]
 
@@ -314,7 +316,15 @@ name = "meshdesk-mold"
 version = "0.1.0"
 dependencies = [
  "meshdesk-core",
+ "meshdesk-solve",
  "serde_json",
+]
+
+[[package]]
+name = "meshdesk-solve"
+version = "0.1.0"
+dependencies = [
+ "meshdesk-core",
 ]
 
 [[package]]

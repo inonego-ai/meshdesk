@@ -1,8 +1,9 @@
 //! How the points of the mesh hang together, and where all go when some are held.
 
+use meshdesk_core::matrix::{ALL, scaled};
 use meshdesk_core::session::Session;
-use meshdesk_core::system::{ALL, System, scaled};
 use meshdesk_core::vec3::*;
+use meshdesk_solve::system::System;
 
 use crate::net::Net;
 use crate::pair::Pin;

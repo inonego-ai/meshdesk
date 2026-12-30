@@ -31,7 +31,7 @@ use meshdesk_core::faces::Worse;
 use meshdesk_core::pick::{self, At};
 use meshdesk_core::session::{Body, Session};
 use meshdesk_core::vec3::*;
-use meshdesk_core::way::toward;
+use meshdesk_solve::way::toward;
 
 use follow::Told;
 use marked::Marked;

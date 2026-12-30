@@ -5,10 +5,10 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::process::Command;
 
+use meshdesk_core::matrix::scaled;
 use meshdesk_core::npz::{Archive, integers, points};
 use meshdesk_core::pose::Pose;
 use meshdesk_core::session::{Origins, Session, ids, numbers, put_faces};
-use meshdesk_core::system::scaled;
 use meshdesk_core::vec3::*;
 use serde_json::{Value, json};
 

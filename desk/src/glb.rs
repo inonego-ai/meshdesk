@@ -12,7 +12,7 @@ use gltf::json::validation::{Error as Fault, Validate};
 use gltf::json::{Path, Root};
 use gltf::mesh::Mode;
 use gltf::{Accessor, Document, Primitive, Semantic, Skin};
-use meshdesk_core::system::{ALL, M3, matmul, scaled, times, transposed};
+use meshdesk_core::matrix::{ALL, M3, matmul, scaled, times, transposed};
 use meshdesk_core::vec3::*;
 
 use crate::file::{Thing, Up};

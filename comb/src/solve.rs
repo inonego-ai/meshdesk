@@ -1,16 +1,17 @@
 //! The places of all free points of an area.
 //!
 //! One system holds everything the points shall come to: the flow of all lines, the thickness of narrow bands, and the
-//! places the points are held on (`flow`). The points go there without breaking anything (`meshdesk_core::aim`), and
+//! places the points are held on (`flow`). The points go there without breaking anything (`meshdesk_solve::aim`), and
 //! what was broken before comes apart on the way (`tidy`).
 
 use std::collections::BTreeMap;
 
-use meshdesk_core::aim::{Aim, OnRails, Rail, Reached, STAY, TURNS, Within};
 use meshdesk_core::faces::{Faults, Parts};
-use meshdesk_core::limits::FIRM;
-use meshdesk_core::system::{ALL, M3, System, part, scaled};
+use meshdesk_core::matrix::{ALL, M3, part, scaled};
 use meshdesk_core::vec3::*;
+use meshdesk_solve::aim::{Aim, OnRails, Rail, Reached, STAY, TURNS, Within};
+use meshdesk_solve::limits::FIRM;
+use meshdesk_solve::system::System;
 
 use crate::area::Area;
 use crate::curve::{THIRD, stiffness};

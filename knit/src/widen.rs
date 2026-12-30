@@ -15,7 +15,7 @@ use meshdesk_core::faces::images;
 use meshdesk_core::mesh::{Edge, key, steps};
 use meshdesk_core::session::Session;
 use meshdesk_core::vec3::*;
-use meshdesk_core::way::toward;
+use meshdesk_solve::way::toward;
 
 use crate::check;
 use crate::rows::{Strand, along};

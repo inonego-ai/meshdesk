@@ -8,9 +8,9 @@ use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::thread;
 
-use crate::shared::HANDS;
-use crate::system::{M3, matmul, times, transposed};
-use crate::vec3::*;
+use meshdesk_core::matrix::{M3, matmul, times, transposed};
+use meshdesk_core::shared::HANDS;
+use meshdesk_core::vec3::*;
 
 /// GB: the most room a system taken apart may take.
 const ROOM: f64 = 2.0;
@@ -232,7 +232,7 @@ impl Factor<'_> {
             hand();
         });
         let columns = done.into_iter().map(|column| column.into_inner().flatten()).collect::<Option<_>>();
-        Ok(Factor { order, columns: columns.ok_or("the flow could not be solved; nothing was changed")? })
+        Ok(Factor { order, columns: columns.ok_or("the flow could not be solved")? })
     }
 
     pub fn solve(&self, right: &[V3]) -> Vec<V3> {

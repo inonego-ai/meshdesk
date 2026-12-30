@@ -4,12 +4,12 @@
 use std::collections::HashSet;
 
 use meshdesk_core::change::Edit;
+use meshdesk_core::matrix::times;
 use meshdesk_core::pose::Pose;
 use meshdesk_core::session::{Body, Region, Session};
 use meshdesk_core::surface::Spot;
-use meshdesk_core::system::times;
 use meshdesk_core::vec3::*;
-use meshdesk_core::way::toward;
+use meshdesk_solve::way::toward;
 use serde_json::Value;
 
 use crate::cloth::Cloth;

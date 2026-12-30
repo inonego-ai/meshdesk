@@ -2,9 +2,9 @@
 
 use std::f64::consts::PI;
 
+use meshdesk_core::matrix::{M3, scaled, times};
 use meshdesk_core::pose::around;
 use meshdesk_core::surface::Spot;
-use meshdesk_core::system::{M3, scaled, times};
 use meshdesk_core::vec3::*;
 
 use crate::marked::{Marked, gone};
