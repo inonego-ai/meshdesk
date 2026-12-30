@@ -10,10 +10,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::balance::Balance;
-use crate::card::{self, Round, Way};
+use crate::card::Round;
 use crate::factor::{Factor, Order};
 use crate::limits::{GAP, LESS, Limit, NEAR, Name, PUSH, Tangle, corners, folds, gaps, met, turns};
 use crate::problem::written;
+use crate::stay::Way;
 use crate::system::System;
 use meshdesk_core::faces::{Among, OVER, Parts, Through, flat, folded, itself};
 use meshdesk_core::matrix::{M3, part, scaled, times};
@@ -226,7 +227,7 @@ pub struct Reached {
     /// Whether it ended early, as another turn would have taken too much memory.
     pub short: bool,
     /// What the graphics card is called that found the way, if one did.
-    pub card: Option<&'static str>,
+    pub card: Option<String>,
 }
 
 /// What the points are kept within on their way.
@@ -368,6 +369,10 @@ impl Within<'_> {
 
             step(now, &aim, &tangle)
         };
+        // The card does not count what cannot come apart, as nothing of it goes anywhere.
+        let goes = |&v: &usize| to.system.seat[v].is_some();
+        let still = |&&((a, b), f): &&(Edge, usize)| ![a, b].iter().chain(&mesh.faces[f]).any(goes);
+        let fixed = itself(mesh, &now.through).iter().filter(still).count();
         let (mut turned, mut short) = (false, false);
         let start = now.cost;
         let mut near = NEAR;
@@ -377,7 +382,7 @@ impl Within<'_> {
         let mut stays = vec![false; mesh.count];
         for _ in 0..self.turns {
             let missed = to.missed(&now.co, &now.soft);
-            let next = match card.as_mut().and_then(|card| card.round(now.own)) {
+            let next = match card.as_mut().and_then(|card| card.round(now.own - fixed)) {
                 Some(Round { ways, stuck }) => {
                     stays = stuck;
                     step(&now, &ways, &tangled)
@@ -414,8 +419,12 @@ impl Within<'_> {
                 break;
             }
         }
-        if card.is_some() {
-            return Ok(self.finished(to, now, stays, short));
+        if let Some(card) = card {
+            let name = card.name();
+            // Others wait for it.
+            drop(card);
+            let rest = self.finished(to, now, stays);
+            return Ok(Reached { card: Some(name), short: short || rest.short, ..rest });
         }
         let stuck = |&v: &usize| to.system.seat[v].is_some_and(|seat| halved[seat.row] == PARTS);
         Ok(Reached { stuck: (0..mesh.count).filter(stuck).collect(), co: now.co, short, card: None })
@@ -424,7 +433,7 @@ impl Within<'_> {
     /// Where the points come to from where the card left them, with those that stay there marked. It goes everywhere at
     /// once, but only bit by bit to where the limits are kept. Around what is broken yet the processor goes the rest of
     /// the way, with all around that as it is.
-    fn finished(&self, to: &Aim, left: State, stays: Vec<bool>, short: bool) -> Reached {
+    fn finished(&self, to: &Aim, left: State, stays: Vec<bool>) -> Reached {
         let mesh = &self.session.mesh;
         let mut near = stays;
         if self.shapes {
@@ -435,15 +444,13 @@ impl Within<'_> {
         let mut go = vec![false; left.x.len()];
         let seats = to.system.seat.iter().zip(&near).filter(|(_, near)| **near);
         seats.filter_map(|(seat, _)| seat.as_ref()).for_each(|seat| go[seat.row] = true);
-        let card = card::name();
         if go.contains(&true) {
             let aim = to.onward(&left.x, &go);
             let moving: Vec<bool> = aim.system.seat.iter().map(Option::is_some).collect();
             // Where that takes too much memory, what the card came to is worth more than nothing.
-            if let Ok(rest) = (Within { moving: &moving, card: false, ..*self }).reach(&aim) {
-                return Reached { short: short || rest.short, card, ..rest };
-            }
+            let rest = Within { moving: &moving, card: false, ..*self }.reach(&aim);
+            return rest.unwrap_or(Reached { co: left.co, stuck: Vec::new(), short: true, card: None });
         }
-        Reached { co: left.co, stuck: Vec::new(), short, card }
+        Reached { co: left.co, stuck: Vec::new(), short: false, card: None }
     }
 }

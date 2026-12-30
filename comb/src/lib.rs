@@ -17,6 +17,7 @@ use meshdesk_core::session::{Marks, Region, Session};
 use meshdesk_core::vec3::*;
 use meshdesk_solve::aim::Reached;
 use meshdesk_solve::card::trouble;
+use meshdesk_solve::stay::note;
 use report::{KINDS, LEGEND, Report};
 
 /// The name of the section, and of what it keeps in the folder.
@@ -194,10 +195,11 @@ fn solved(area: &Area, card: bool) -> Result<Solved, String> {
     let mean = moved.iter().fold(0.0, |sum, cells| sum + cells) / moved.len().max(1) as f64;
     let most = moved.iter().copied().fold(0.0, f64::max);
     said.push(format!("moved {} points: mean {mean:.2}, max {most:.2} cells", moved.len()));
-    said.push(format!("solved on: {}", card.unwrap_or("the processor")));
+    said.push(format!("solved on: {}", card.as_deref().unwrap_or("the processor")));
     if let Some(why) = trouble() {
         said.push(format!("the graphics card did not go on: {why}"));
     }
+    said.extend(note().map(str::to_string));
     if !stuck.is_empty() {
         let listed = &stuck[..stuck.len().min(12)];
         said.push(format!("points that could not go on, or something there would break: {} {listed:?}", stuck.len()));

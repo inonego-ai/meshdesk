@@ -9,5 +9,6 @@ publish.workspace = true
 [dependencies]
 gltf = { version = "1.4", default-features = false, features = ["extensions", "names", "utils"] }
 meshdesk-core.workspace = true
+meshdesk-solve.workspace = true
 png = "0.18"
 serde_json.workspace = true

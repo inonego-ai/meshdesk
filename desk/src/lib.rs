@@ -17,6 +17,7 @@ mod view;
 
 use meshdesk_core::args::{Args, Command, Section, WORK};
 use meshdesk_core::session::{Session, Undone};
+use meshdesk_solve::stay::{end, stay};
 
 const USAGE: &str = "usage: meshdesk <command> --work <folder> [options]
 
@@ -59,7 +60,10 @@ const USAGE: &str = "usage: meshdesk <command> --work <folder> [options]
       --against source                also where no face covers the source, and where the mesh is off it
   undo                                take back the last thing that was done, whatever it was
   save --out <new file>               write the result, as a file of the kind that was opened
-      --overwrite                     replace the file when it exists";
+      --overwrite                     replace the file when it exists
+  stay                                keep the graphics card open for comb tidy, which then starts sooner, until 30
+                                      minutes went by without any; takes no --work
+      --end                           end the one that stays";
 
 pub const SECTION: Section = Section {
     name: "",
@@ -111,6 +115,7 @@ const COMMANDS: &[Command] = &[
         switches: &[],
         run: check::check,
     },
+    Command { name: "stay", words: &[], options: &[], switches: &["--end"], run: keep },
     Command { name: "undo", words: &[], options: &[WORK], switches: &[], run: undo },
     Command {
         name: "save",
@@ -120,6 +125,14 @@ const COMMANDS: &[Command] = &[
         run: save::save,
     },
 ];
+
+fn keep(args: &Args) -> Result<Vec<String>, String> {
+    if args.has("--end") {
+        return Ok(vec![end()?]);
+    }
+    let begun = |card: &str| println!("{card} is kept open; meshdesk stay --end ends it");
+    Ok(vec![stay(begun)?])
+}
 
 fn undo(args: &Args) -> Result<Vec<String>, String> {
     let Undone { did, left } = Session::undo(args.need("--work")?)?;

@@ -8,5 +8,6 @@ mod factor;
 mod groups;
 pub mod limits;
 mod problem;
+pub mod stay;
 pub mod system;
 pub mod way;

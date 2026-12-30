@@ -514,6 +514,7 @@ version = "0.1.0"
 dependencies = [
  "gltf",
  "meshdesk-core",
+ "meshdesk-solve",
  "png",
  "serde_json",
 ]

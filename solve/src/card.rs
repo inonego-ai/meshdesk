@@ -38,7 +38,10 @@ const KNOWN: usize = 262_144;
 const BOXED: usize = 32;
 const SUMMED: usize = 256;
 
-/// How long to wait for a part of a round before the card counts as lost.
+/// The numbers of `limits.rs` and `aim.rs` that the card goes by.
+pub const LIMITS: [f64; 5] = [WIDE, FOLDED, PUSH, GAP, PARTS as f64];
+
+/// How long to wait for a round before the card counts as lost.
 const WAIT: Duration = Duration::from_secs(10);
 
 /// The numbers of one step.
