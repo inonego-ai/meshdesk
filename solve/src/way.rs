@@ -116,9 +116,11 @@ pub fn toward(session: &Session, to: &[V3], moving: &[bool]) -> Went {
 /// Whether nothing runs through itself or is turned over that was not before.
 fn whole(mesh: &Mesh, before: &[V3], now: &[V3], moving: &[bool]) -> bool {
     let now = Faults::new(mesh, now, moving);
-    if now.crossed.is_empty() && now.over.is_empty() {
+    if now.crossed.is_empty() && now.lapped.is_empty() && now.over.is_empty() {
         return true;
     }
     let before = Faults::new(mesh, before, moving);
-    now.crossed.iter().all(|edge| before.crossed.contains(edge)) && now.over.iter().all(|f| before.over.contains(f))
+    now.crossed.iter().all(|edge| before.crossed.contains(edge))
+        && now.lapped.iter().all(|edge| before.lapped.contains(edge))
+        && now.over.iter().all(|f| before.over.contains(f))
 }

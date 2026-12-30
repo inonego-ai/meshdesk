@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use meshdesk_core::faces::{Faults, Parts, itself};
 use meshdesk_core::matrix::{ALL, M3, part, scaled};
-use meshdesk_core::mesh::{Edge, Mesh};
+use meshdesk_core::mesh::Mesh;
 use meshdesk_core::vec3::*;
 use meshdesk_solve::aim::{Aim, OnRails, Rail, Reached, STAY, TURNS, Within};
 use meshdesk_solve::limits::FIRM;
@@ -173,12 +173,10 @@ impl Broken {
         let faults = Faults::new(mesh, co, &area.moving);
         let parts = Parts::new(mesh, &area.moving);
         let through = parts.through(co)?;
-        let own = itself(mesh, &through);
-        let edges: BTreeSet<Edge> = own.iter().map(|(edge, _)| *edge).collect();
-        let mut points = parts.around(&own);
+        let mut points = parts.around(&itself(mesh, &through));
         faults.over.iter().flatten().for_each(|&v| points[v] = true);
         faults.folded.iter().flat_map(|fold| fold.quad).for_each(|v| points[v] = true);
-        let count = [edges.len(), faults.over.len(), faults.folded.len()];
+        let count = [faults.crossed.len(), faults.over.len(), faults.folded.len()];
         Ok(Broken { count, through: through.len(), points })
     }
 

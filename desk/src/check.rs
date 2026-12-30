@@ -3,7 +3,7 @@
 //! at here.
 
 use meshdesk_core::args::Args;
-use meshdesk_core::faces::{Faults, Joints, paired};
+use meshdesk_core::faces::{self, Faults, Joints, paired};
 use meshdesk_core::mesh::{Edge, steps};
 use meshdesk_core::session::{Body, Color, Marks, Session};
 
@@ -13,15 +13,16 @@ const FLAT: Color = [255, 140, 30];
 const FOLDED: Color = [60, 200, 60];
 const OVER: Color = [0, 0, 0];
 const CROSSED: Color = [255, 255, 255];
+const LAPPED: Color = [130, 130, 130];
 const CROWDED: Color = [255, 40, 40];
 const AGAINST: Color = [255, 60, 255];
 const ODD: Color = [150, 70, 255];
 const OPEN: Color = [60, 220, 220];
 const ALONE: Color = [255, 225, 60];
 const LEGEND: &str = "orange dot: pressed flat | green edge: around a folded face | black edge: around a face turned \
-                      over | white edge: runs through a face | red edge: more than two faces | magenta edge: its \
-                      faces look opposite ways | purple dot: face that is not a quad | cyan edge: open border | \
-                      yellow dot: no twin, or at a face without one";
+                      over | white edge: runs through its own piece | gray edge: runs through another piece | red \
+                      edge: more than two faces | magenta edge: its faces look opposite ways | purple dot: face \
+                      that is not a quad | cyan edge: open border | yellow dot: no twin, or at a face without one";
 
 /// All that was found in one state of the mesh.
 struct Found {
@@ -66,6 +67,7 @@ impl Found {
         edges(&self.joints.open, OPEN);
         self.faults.folded.iter().for_each(|fold| edges(&steps(&fold.quad, true), FOLDED));
         self.faults.over.iter().for_each(|face| edges(&steps(face, true), OVER));
+        edges(&self.faults.lapped, LAPPED);
         edges(&self.faults.crossed, CROSSED);
         edges(&self.joints.against, AGAINST);
         edges(&self.joints.crowded, CROWDED);
@@ -95,7 +97,7 @@ pub fn check(args: &Args) -> Result<Vec<String>, String> {
     let edges = |edges: &[Edge]| -> Vec<String> {
         edges.iter().take(top).map(|(a, b)| format!("{a}-{b}")).collect()
     };
-    let faces = |faces: &[Vec<usize>]| -> Vec<String> {
+    let listed = |faces: &[Vec<usize>]| -> Vec<String> {
         let written = |face: &Vec<usize>| face.iter().map(usize::to_string).collect::<Vec<_>>().join("-");
         faces.iter().take(top).map(written).collect()
     };
@@ -107,18 +109,19 @@ pub fn check(args: &Args) -> Result<Vec<String>, String> {
         format!("{p}-{q}-{r}-{s}: {:.0}", fold.degrees())
     });
     tell("faces folded", a.folded.len(), b.folded.len(), folds.collect());
-    tell("faces turned over", a.over.len(), b.over.len(), faces(&a.over));
-    tell("edges through a face", a.crossed.len(), b.crossed.len(), edges(&a.crossed));
+    tell("faces turned over", a.over.len(), b.over.len(), listed(&a.over));
+    tell(faces::CROSSED, a.crossed.len(), b.crossed.len(), edges(&a.crossed));
+    tell(faces::LAPPED, a.lapped.len(), b.lapped.len(), edges(&a.lapped));
     let (a, b) = (&now.joints, &then.joints);
     tell("edges with more than two faces", a.crowded.len(), b.crowded.len(), edges(&a.crowded));
     tell("edges whose faces look opposite ways", a.against.len(), b.against.len(), edges(&a.against));
-    tell("faces that are not quads", now.odd.len(), then.odd.len(), faces(&now.odd));
+    tell("faces that are not quads", now.odd.len(), then.odd.len(), listed(&now.odd));
     // An opening is not a fault, so its edges are only counted.
     tell("edges on an open border", a.open.len(), b.open.len(), Vec::new());
     if session.mirror.is_some() {
         let points = now.alone.iter().take(top).map(|v| format!("point {v}")).collect();
         tell("points without a twin", now.alone.len(), then.alone.len(), points);
-        tell("faces without a twin", now.uneven.len(), then.uneven.len(), faces(&now.uneven));
+        tell("faces without a twin", now.uneven.len(), then.uneven.len(), listed(&now.uneven));
     }
     let aside = session.meta()["joined"]["aside"].as_array().map_or(0, Vec::len);
     if aside > 0 {

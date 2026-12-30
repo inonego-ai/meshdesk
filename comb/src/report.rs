@@ -13,9 +13,9 @@ use crate::curve::{Fit, Rows, differences, spline, trust};
 
 pub const LEGEND: &str = "\
     red dot: sideways bend | orange face: pressed flat | green face: folded | black face: turned over | \
-    white edge: runs through a face | magenta dot: turns back | purple dot: over half a cell from its shape | \
-    yellow edge: uneven cell length | cyan edge: uneven band width | \
-    blue face: looks off its curve";
+    white edge: runs through its own piece | gray edge: runs through another piece | \
+    magenta dot: turns back | purple dot: over half a cell from its shape | yellow edge: uneven cell length | \
+    cyan edge: uneven band width | blue face: looks off its curve";
 /// Bends and face directions are compared with a curve of at most this many control points, so without waves.
 const CONTROLS: usize = 5;
 const ROUNDS: usize = 16;
@@ -198,6 +198,7 @@ impl Report {
         for face in &self.faults.over {
             edges.extend(steps(face, true).into_iter().map(|(a, b)| (key(a, b), [0, 0, 0])));
         }
+        edges.extend(self.faults.lapped.iter().map(|&edge| (edge, [130, 130, 130])));
         edges.extend(self.faults.crossed.iter().map(|&edge| (edge, [255, 255, 255])));
         dots.extend(self.apart.iter().filter(|(_, cells)| *cells > 0.5).map(|&(v, _)| (v, [150, 70, 220])));
         dots.extend(self.off(Kind::Bend).iter().map(|off| (off.points[0], [230, 30, 30])));

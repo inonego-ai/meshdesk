@@ -11,7 +11,7 @@ mod solve;
 use area::Area;
 use meshdesk_core::args::{Args, Command, Section, WORK};
 use meshdesk_core::change::Edit;
-use meshdesk_core::faces::Worse;
+use meshdesk_core::faces::{CROSSED, LAPPED, Worse};
 use meshdesk_core::mesh::steps;
 use meshdesk_core::session::{Marks, Region, Session};
 use meshdesk_core::vec3::*;
@@ -123,8 +123,9 @@ fn looked(session: &Session, args: &Args) -> Result<Vec<String>, String> {
     said.extend(a.folded.iter().take(top).map(|fold| format!("  {:?}: {:.0}", fold.quad, fold.degrees())));
     let over = &a.over[..a.over.len().min(top)];
     said.push(format!("faces turned over: {} [{}] {over:?}", a.over.len(), b.over.len()));
-    let through = &a.crossed[..a.crossed.len().min(top)];
-    said.push(format!("edges through a face: {} [{}] {through:?}", a.crossed.len(), b.crossed.len()));
+    for (what, now, then) in [(CROSSED, &a.crossed, &b.crossed), (LAPPED, &a.lapped, &b.lapped)] {
+        said.push(format!("{what}: {} [{}] {:?}", now.len(), then.len(), &now[..now.len().min(top)]));
+    }
     if let (Some(now), Some(then)) = (now.shortest, then.shortest) {
         said.push(format!("shortest edge, of the usual: {now:.2} [{then:.2}]"));
     }
@@ -215,7 +216,8 @@ fn solved(area: &Area) -> Result<Solved, String> {
     said.push(format!("faces pressed flat: {} -> {}", a.flat.len(), b.flat.len()));
     said.push(format!("faces folded: {} -> {}", a.folded.len(), b.folded.len()));
     said.push(format!("faces turned over: {} -> {}", a.over.len(), b.over.len()));
-    said.push(format!("edges through a face: {} -> {}", a.crossed.len(), b.crossed.len()));
+    said.push(format!("{CROSSED}: {} -> {}", a.crossed.len(), b.crossed.len()));
+    said.push(format!("{LAPPED}: {} -> {}", a.lapped.len(), b.lapped.len()));
     worse.extend(b.risen(a, Some).iter().map(Worse::to_string));
     if let (Some(old), Some(new)) = (old.shortest, new.shortest) {
         said.push(format!("shortest edge, of the usual: {old:.2} -> {new:.2}"));

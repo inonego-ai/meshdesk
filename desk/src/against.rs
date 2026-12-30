@@ -130,7 +130,7 @@ impl Against {
         let mut off = parts(&off, |k| off[k].of.iter().flat_map(|v| &at[v]).copied().collect());
         off.iter_mut().for_each(|part| part.sort_by(|a, b| b.far.total_cmp(&a.far)));
         off.sort_by(|a, b| b[0].far.total_cmp(&a[0].far));
-        Ok(Against { bare, off, area: area.iter().sum(), cells: (!new).then(|| whole / count as f64) })
+        Ok(Against { bare, off, area: area.iter().sum(), cells: (!new).then_some(whole / count as f64) })
     }
 
     /// What was found, with no more than so many parts of each kind.

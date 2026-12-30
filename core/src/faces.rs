@@ -9,6 +9,10 @@ use crate::mesh::{Edge, Joined, Mesh, face_area, key, steps};
 use crate::shared::shared;
 use crate::vec3::*;
 
+/// What the two kinds of edges that run through faces are called.
+pub const CROSSED: &str = "edges through their own piece";
+pub const LAPPED: &str = "edges through another piece";
+
 /// The faces that lost their form where points moved.
 pub struct Faults {
     /// Corners pressed flat, the widest first.
@@ -17,8 +21,10 @@ pub struct Faults {
     pub folded: Vec<Fold>,
     /// The corners of each face turned over.
     pub over: Vec<Vec<usize>>,
-    /// Edges that run through a face.
+    /// Edges that run through a face of the piece of the mesh that they belong to.
     pub crossed: Vec<Edge>,
+    /// Edges that run through a face of another piece. Often that is meant: parts that were put into one another.
+    pub lapped: Vec<Edge>,
 }
 
 impl Faults {
@@ -31,8 +37,9 @@ impl Faults {
         folded.sort_by(|a, b| b.degrees().total_cmp(&a.degrees()));
         let over = Among::all(mesh, these).into_iter().filter(|among| among.away(mesh, co) > OVER);
         let over = over.map(|among| mesh.faces[among.face].clone()).collect();
-        let crossed = Parts::new(mesh, these).crossed(co);
-        Faults { flat, folded, over, crossed }
+        let through = Parts::new(mesh, these).crossed(co);
+        let of = |own: bool| through.iter().filter(|(_, which)| which[own as usize]).map(|(edge, _)| *edge).collect();
+        Faults { flat, folded, over, crossed: of(true), lapped: of(false) }
     }
 
     /// What there is more of than before, with some of those that are new. `now` tells the number that a point of
@@ -58,14 +65,19 @@ impl Faults {
         let folded: Vec<[usize; 4]> = folded.take(SHOWN).collect();
         let old = known(before.over.clone());
         let over: Vec<&Vec<usize>> = self.over.iter().filter(|face| !old.contains(&sorted(face))).take(SHOWN).collect();
-        let old = known(before.crossed.iter().map(|&(a, b)| vec![a, b]).collect());
-        let crossed = self.crossed.iter().filter(|&&(a, b)| !old.contains(&sorted(&[a, b])));
-        let crossed: Vec<&Edge> = crossed.take(SHOWN).collect();
+        let edges = |old: &[Edge], new: &[Edge]| {
+            let old = known(old.iter().map(|&(a, b)| vec![a, b]).collect());
+            let fresh = new.iter().filter(|&&(a, b)| !old.contains(&sorted(&[a, b])));
+            format!("new {:?}", fresh.take(SHOWN).collect::<Vec<_>>())
+        };
+        let crossed = edges(&before.crossed, &self.crossed);
+        let lapped = edges(&before.lapped, &self.lapped);
         let kinds = [
             ("faces pressed flat", before.flat.len(), self.flat.len(), format!("new at points {corners:?}")),
             ("faces folded", before.folded.len(), self.folded.len(), format!("new {folded:?}")),
             ("faces turned over", before.over.len(), self.over.len(), format!("new {over:?}")),
-            ("edges through a face", before.crossed.len(), self.crossed.len(), format!("new {crossed:?}")),
+            (CROSSED, before.crossed.len(), self.crossed.len(), crossed),
+            (LAPPED, before.lapped.len(), self.lapped.len(), lapped),
         ];
         kinds.into_iter().filter_map(|(what, before, now, places)| Worse::than(what, before, now, places)).collect()
     }
@@ -350,9 +362,19 @@ impl<'a> Parts<'a> {
         self.mesh.spread(&points)
     }
 
-    /// Every edge that runs through a face, where one of the two has a point among `these`.
-    pub fn crossed(&self, co: &[V3]) -> Vec<Edge> {
-        self.crossing(co, |edge, faces, out| out.extend(faces.next().map(|_| edge)))
+    /// Every edge that runs through a face, where one of the two has a point among `these`, and whether one of these
+    /// faces belongs to another piece of the mesh and whether one belongs to its own.
+    pub fn crossed(&self, co: &[V3]) -> Vec<(Edge, [bool; 2])> {
+        let Mesh { piece, faces: corners, .. } = self.mesh;
+        self.crossing(co, |edge, faces, out| {
+            let mut which = [false; 2];
+            while which != [true; 2]
+                && let Some(f) = faces.next()
+            {
+                which[(piece[corners[f][0]] == piece[edge.0]) as usize] = true;
+            }
+            out.extend((which != [false; 2]).then_some((edge, which)));
+        })
     }
 
     /// The same with every face that each edge runs through; an error where there is no room to list them.
