@@ -16,10 +16,12 @@ pub const BARE: Color = [170, 160, 152];
 /// Lines of a rim that end this many edges apart still meet.
 const REACH: usize = 3;
 
-/// The color of each face in a selection. The second side of a rim is a little darker, so that the sides show.
-pub fn tints(session: &Session) -> Vec<Option<Color>> {
+/// The color of each face in a selection. The second side of a rim is a little darker, so that the sides show. An
+/// earlier state has not all selections of `now`, but those that it has get the color that they have now.
+pub fn tints(session: &Session, now: &Session) -> Vec<Option<Color>> {
     let mut out = vec![None; session.mesh.faces.len()];
-    for ((_, region), color) in session.regions().iter().zip(TINTS.iter().cycle()) {
+    for ((name, _), color) in now.regions().iter().zip(TINTS.iter().cycle()) {
+        let Ok(region) = session.region(name) else { continue };
         region.faces.iter().for_each(|&f| out[f] = Some(*color));
         region.other_side.iter().for_each(|&f| out[f] = Some(color.map(|c| (c as f64 * 0.8) as u8)));
     }

@@ -144,7 +144,10 @@ pub(crate) fn usable(name: &str) -> Result<(), String> {
     let taken = |c: char| c.is_control() || ",/\\:*?\"<>|".contains(c);
     let long = name.chars().count() > LONGEST;
     match long || name.trim() != name || name.is_empty() || name.starts_with(['.', '-']) || name.contains(taken) {
-        true => Err(format!("'{name}' cannot be a name; use up to {LONGEST} letters, digits, spaces and _")),
+        true => Err(format!(
+            "'{name}' cannot be a name; it can have up to {LONGEST} characters, but none of , / \\ : * ? \" < > | \
+             and no . or - at the beginning"
+        )),
         false => Ok(()),
     }
 }

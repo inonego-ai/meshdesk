@@ -243,6 +243,11 @@ def local(obj, co):
 
 
 def paint(me, colors):
+    """Color the faces, or take the colors of a save before away where there are none."""
+    if colors is None:
+        if COLORS in me.color_attributes:
+            me.color_attributes.remove(me.color_attributes[COLORS])
+        return
     if COLORS not in me.color_attributes:
         me.color_attributes.new(COLORS, "BYTE_COLOR", "CORNER")
     colors = np.column_stack([colors / 255, np.ones(len(me.polygons))])
@@ -282,8 +287,7 @@ def write_object(obj, there, colors, way):
         for key in me.shape_keys.key_blocks:
             key.data.foreach_set("co", (co + (read(key.data, "co", 3, float) - old) @ turn.T).ravel())
     me.vertices.foreach_set("co", co.ravel())
-    if colors is not None:
-        paint(me, colors)
+    paint(me, colors)
     me.update()
     return int(moved.sum())
 

@@ -106,8 +106,9 @@ groups or modifiers have to be kept. Other formats, such as `.fbx`, have to be e
 order, and the faces on both sides of the rim are selected, one side drawn a little darker. A rim that crosses the
 middle of a mesh opened from a half needs an edge of its parts on the other side too.
 
-A name is up to 60 letters, digits, spaces and `_`, in any language. Selecting a name again, or dropping it with
-`--remove`, also drops its lock and the settings kept for it, and says so.
+A name is up to 60 characters in any language, without `, / \ : * ? " < > |` and with no `.` or `-` at the
+beginning. Selecting a name again, or dropping it with `--remove`, also drops its lock and the settings kept for it,
+and says so.
 
 ## Locking
 

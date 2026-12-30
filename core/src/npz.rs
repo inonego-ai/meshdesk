@@ -161,12 +161,9 @@ pub fn replace(path: &Path, extension: &str, bytes: &[u8], last: bool) -> Result
 
 impl Array {
     pub fn parse(bytes: &[u8]) -> Option<Array> {
-        let start = match bytes.get(6)? {
-            1 => 10 + number(bytes, 8, 2)?,
-            _ => 12 + number(bytes, 8, 4)?,
-        };
+        let start = 10 + number(bytes, 8, 2)?;
         let header = std::str::from_utf8(bytes.get(10..start)?).ok()?;
-        if !bytes.starts_with(b"\x93NUMPY") || header.contains("'fortran_order': True") {
+        if !bytes.starts_with(b"\x93NUMPY\x01") || header.contains("'fortran_order': True") {
             return None;
         }
         let kind = header.split("'descr': '").nth(1)?.split('\'').next()?.to_string();

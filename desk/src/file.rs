@@ -18,7 +18,7 @@ pub enum Kind {
 
 impl Kind {
     /// All of them with how their names end.
-    const ALL: [(Kind, &str); 4] =
+    pub const ALL: [(Kind, &str); 4] =
         [(Kind::Blend, ".blend"), (Kind::Obj, ".obj"), (Kind::Glb, ".glb"), (Kind::Ply, ".ply")];
 
     pub fn of(path: &str) -> Option<Kind> {

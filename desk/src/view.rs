@@ -78,7 +78,7 @@ pub fn view(args: &Args) -> Result<Vec<String>, String> {
             let rims = state.regions().into_iter().filter(|(_, region)| !region.rim.is_empty());
             let rims = rims.flat_map(|(_, region)| steps(&region.rim, region.closed)).map(|(a, b)| key(a, b));
             scene.faces = slices(&state.mesh.faces);
-            scene.tints = tints(state);
+            scene.tints = tints(state, session);
             scene.labels = labels(state, session, args)?;
             if !args.has("--plain") {
                 (scene.edges, scene.rims, scene.locked) = (&state.mesh.edges, rims.collect(), &state.locked);

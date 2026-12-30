@@ -7,6 +7,7 @@ use meshdesk_core::mesh::{Edge, face_area, key};
 use meshdesk_core::session::{Color, Marks};
 use meshdesk_core::vec3::*;
 
+use crate::file::cut;
 use crate::select::BARE;
 
 const BACKGROUND: Color = [61, 61, 61];
@@ -129,14 +130,10 @@ fn depths(faces: &[&[usize]], at: &[V3], res: usize) -> Vec<f64> {
     let mut image = Image::new(res, res, BACKGROUND);
     let mut depth = vec![f64::NEG_INFINITY; res * res];
     for face in faces {
-        fan(face).for_each(|corners| triangle(&mut image, &mut depth, corners.map(|v| at[v]), BARE));
+        let paint = |corners: [usize; 3]| triangle(&mut image, &mut depth, corners.map(|v| at[v]), BARE);
+        cut(at, face).into_iter().for_each(paint);
     }
     depth
-}
-
-/// The triangles that a face is drawn as.
-fn fan(face: &[usize]) -> impl Iterator<Item = [usize; 3]> {
-    (1..face.len().saturating_sub(1)).map(|k| [face[0], face[k], face[k + 1]])
 }
 
 /// Paint the pixels where a shape ends in front of what is behind it by more than `step`.
@@ -170,7 +167,8 @@ pub fn draw(scene: &Scene, co: &[V3], camera: &Camera, marks: Option<&Marks>) ->
         let shade = 0.45 + 0.55 * dot(unit(face_area(co, face)), light).max(0.0);
         let tint = scene.tints.get(f).copied().flatten().unwrap_or(BARE);
         let color = tint.map(|c| (c as f64 * shade) as u8);
-        fan(face).for_each(|corners| triangle(&mut image, &mut depth, corners.map(|v| at[v]), color));
+        let paint = |corners: [usize; 3]| triangle(&mut image, &mut depth, corners.map(|v| at[v]), color);
+        cut(co, face).into_iter().for_each(paint);
     }
 
     let slack = camera.size * 0.012;

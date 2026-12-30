@@ -36,7 +36,7 @@ impl From {
         }
         let low = text.to_ascii_lowercase();
         let within = |kind: Kind| low.find(&format!("{}:", kind.ending())).map(|at| (at + kind.ending().len(), kind));
-        let first = [Kind::Blend, Kind::Obj, Kind::Glb].into_iter().filter_map(within).min_by_key(|found| found.0);
+        let first = Kind::ALL.into_iter().filter_map(|(kind, _)| within(kind)).min_by_key(|found| found.0);
         if let Some((at, kind)) = first {
             return Ok(From { kind, file: full(&text[..at]), objects: Some(text[at + 1..].into()) });
         }

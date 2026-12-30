@@ -79,7 +79,7 @@ pub fn save(session: &Session, co: &[V3], back: Option<&Pose>, anew: bool, out: 
     let desk = Desk::new()?;
     let mut arrays = Archive::default();
     arrays.put("co", points(co));
-    let mut colors = tints(session);
+    let mut colors = tints(session, session);
     let new = &session.meta()["new"];
     let way = match (new.is_null(), anew) {
         (false, _) => "add",
