@@ -199,7 +199,8 @@ pub struct Within<'a> {
     pub moving: &'a [bool],
     /// How the mesh was before: nothing has to be further from breaking than it was there.
     pub opened: &'a [V3],
-    /// Whether corners pressed flat and folded quads open on the way.
+    /// Whether what was wrong before is put right on the way: corners pressed flat and folded quads open, and what runs
+    /// through each other is pulled out.
     pub shapes: bool,
     /// How often the limits are looked at anew at most.
     pub turns: usize,
@@ -337,7 +338,7 @@ impl Within<'_> {
         // what is left then is pulled out, the shortest way.
         for pull in [false, true] {
             if pull {
-                if short || now.through.is_empty() {
+                if !self.shapes || short || now.through.is_empty() {
                     break;
                 }
                 now = state(now.x, now.co, now.through, pull);

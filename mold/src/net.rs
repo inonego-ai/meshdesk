@@ -1,18 +1,19 @@
 //! The surface of a mesh as a net of places that hang together.
 
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BTreeSet, BinaryHeap, HashMap, HashSet};
+use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet};
 
 use meshdesk_core::length::long;
 use meshdesk_core::session::{Body, Session};
 use meshdesk_core::shared::shared;
 use meshdesk_core::surface::{Surface, pieces};
+use meshdesk_core::system::{ALL, System, scaled};
 use meshdesk_core::vec3::*;
 
 /// Units: a loose piece that is smaller goes along as a whole.
 const SMALL: f64 = 0.19;
 
-/// Units: a point that is nearer to the surface than this is on it.
+/// Units: a point that is nearer to the surface than this counts as being this far from it.
 const TOUCHES: f64 = 1e-6;
 
 /// The surface of the mesh with points at the same place counted once.
@@ -37,10 +38,10 @@ impl Net {
         let same: Vec<usize> = co.iter().enumerate().map(|(v, p)| *at.entry(place(p)).or_insert(v)).collect();
         // The one that stands for the mirror image of a place is the twin of the one that stands for it.
         let mut stands: Vec<usize> = (0..co.len()).collect();
-        for v in 0..co.len() {
+        for (v, &twin) in session.twins.iter().enumerate() {
             let first = |v: usize| stands[same[v]];
             if first(v) == v
-                && let Some(w) = session.twins[v].filter(|&w| w > v && first(w) != w && first(w) != v)
+                && let Some(w) = twin.filter(|&w| w > v && first(w) != w && first(w) != v)
             {
                 stands[same[w]] = w;
             }
@@ -238,6 +239,40 @@ impl Net {
         others.min_by(|&v, &w| askew(v).total_cmp(&askew(w)))
     }
 
+    /// How some points move when each goes as those beside it do on average. A strip that hangs on at one end goes as
+    /// that end does, and one that is held at both changes evenly from one to the other. With `drawn`, one for each, a
+    /// point also goes its own way, the more the higher the number with it.
+    pub fn even(
+        &self,
+        session: &Session,
+        these: &[usize],
+        by: &[V3],
+        drawn: &[(V3, f64)],
+    ) -> Result<Vec<V3>, String> {
+        if these.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut system = System::new(session, these);
+        let own: HashSet<usize> = these.iter().copied().collect();
+        for &v in these {
+            for &(w, weight) in self.near[v].iter().filter(|near| near.0 > v || !own.contains(&near.0)) {
+                let (points, ways) = ([v, w], [1.0, -1.0]);
+                let rest = system.still(by, &points, &ways);
+                system.relate(&points, &ways, &scaled(&ALL, weight), rest);
+            }
+        }
+        for (&v, &(way, much)) in these.iter().zip(drawn) {
+            let to = add(system.from[v], way);
+            system.relate(&[v], &[1.0], &scaled(&ALL, much), to);
+        }
+        let order = system.order();
+        let still = vec![[ZERO; 3]; system.points.len()];
+        let factor = system.factored(&still, &system.open, &order);
+        let ways = factor.map_err(|why| format!("nothing was changed: {why}"))?.solve(&system.right);
+        let placed = system.places(&ways);
+        Ok(these.iter().map(|&v| sub(placed[v], system.from[v])).collect())
+    }
+
     /// The points that are on faces, each place once.
     pub fn used(&self) -> Vec<usize> {
         (0..self.piece.len()).filter(|&v| self.piece[v].is_some()).collect()
@@ -255,62 +290,35 @@ impl Net {
 
 /// The surface that loose pieces go along with.
 pub struct Under<'a> {
-    co: &'a [V3],
+    session: &'a Session,
+    net: &'a Net,
     surface: Surface,
-    /// Its points, each with how much of the surface is its.
-    points: Vec<(usize, f64)>,
-    /// How much a point has on average.
-    usual: f64,
     unit: f64,
 }
 
 impl<'a> Under<'a> {
-    pub fn new(net: &Net, co: &'a [V3], on: impl Fn(usize) -> bool, unit: f64) -> Under<'a> {
-        let own: Vec<[usize; 3]> = net.triangles.iter().copied().filter(|t| t.iter().all(|&v| on(v))).collect();
-        let points: BTreeSet<usize> = own.iter().flatten().copied().collect();
-        let points: Vec<(usize, f64)> = points.into_iter().map(|v| (v, net.area[v])).collect();
-        let usual = points.iter().map(|point| point.1).sum::<f64>() / points.len().max(1) as f64;
-        Under { co, surface: Surface::new(co, own.into_iter(), unit), points, usual, unit }
+    pub fn new(session: &'a Session, net: &'a Net, on: impl Fn(usize) -> bool, unit: f64) -> Under<'a> {
+        let own = net.triangles.iter().copied().filter(|t| t.iter().all(|&v| on(v)));
+        Under { session, net, surface: Surface::new(&session.co, own, unit), unit }
     }
 
-    /// How the nearest place moves.
-    pub fn nearest(&self, v: usize, by: &[V3]) -> V3 {
-        self.surface.hit(self.co[v], ZERO).spot.of(by)
-    }
-
-    /// How the surface around a point moves. The further off it is the more of it counts, as the nearest place jumps
-    /// from one side of a hollow to the other between points that are far off.
-    fn around(&self, v: usize, by: &[V3]) -> V3 {
-        let hit = self.surface.hit(self.co[v], ZERO);
-        let near = hit.spot.of(by);
-        if !hit.distance.is_finite() || hit.distance < TOUCHES * self.unit {
-            return near;
+    /// How the points of a loose piece move: each with the nearest place on the surface, a small piece as a whole. The
+    /// further off the surface is, the more a point goes as those beside it on the piece do, so that a piece between
+    /// two surfaces that go different ways bends and does not tear.
+    pub fn along(&self, piece: &[usize], by: &[V3]) -> Result<Vec<V3>, String> {
+        let co = &self.session.co;
+        let near: Vec<(V3, f64)> = shared(piece, 256, |&v, out| {
+            let hit = self.surface.hit(co[v], ZERO);
+            out.push((hit.spot.of(by), hit.distance.max(TOUCHES * self.unit)));
+        });
+        let (low, high) = span(piece.iter().map(|&v| co[v]));
+        if distance(low, high) < SMALL * self.unit {
+            let sum = near.iter().fold(ZERO, |sum, near| add(sum, near.0));
+            return Ok(vec![scale(sum, 1.0 / piece.len().max(1) as f64); piece.len()]);
         }
-        let reach = 2.0 * hit.distance;
-        let weight = |far: f64| (1.0 / far - 1.0 / reach).powi(2);
-        // Where no point is within reach the nearest place is all there is; it counts as much as one point does.
-        let mut whole = self.usual * weight(hit.distance);
-        let mut sum = scale(near, whole);
-        for &(w, area) in &self.points {
-            let far = distance(self.co[v], self.co[w]);
-            if far < reach {
-                let much = area * weight(far);
-                sum = add(sum, scale(by[w], much));
-                whole += much;
-            }
-        }
-        scale(sum, 1.0 / whole)
-    }
-
-    /// How the points of a loose piece move: each with the surface around it, a small piece as a whole.
-    pub fn along(&self, piece: &[usize], by: &[V3]) -> Vec<V3> {
-        let moves: Vec<V3> = shared(piece, 256, |&v, out| out.push(self.around(v, by)));
-        let (low, high) = span(piece.iter().map(|&v| self.co[v]));
-        if distance(low, high) >= SMALL * self.unit {
-            return moves;
-        }
-        let mean = scale(moves.iter().fold(ZERO, |sum, &by| add(sum, by)), 1.0 / piece.len().max(1) as f64);
-        vec![mean; piece.len()]
+        let drawn = |(&v, &(way, far)): (&usize, &(V3, f64))| (way, self.net.area[v] / (2.0 * far).powi(2));
+        let drawn: Vec<(V3, f64)> = piece.iter().zip(&near).map(drawn).collect();
+        self.net.even(self.session, piece, by, &drawn)
     }
 }
 

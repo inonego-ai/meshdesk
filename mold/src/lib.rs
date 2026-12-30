@@ -44,6 +44,8 @@ const NAME: &str = "mold";
 const REACH: f64 = 0.3;
 /// Units: a point that the rules find this far from where it was moved to is told.
 const ELSEWHERE: f64 = 0.05;
+/// How far off a point may end, of the way it was told to go, before it is told.
+const OFF: f64 = 0.1;
 
 const USAGE: &str = "\
 usage: meshdesk mold mark    --work <folder> --view <name> --at '<point>=<x>,<y> ...' [--rules <file>] [--drop <names>]
@@ -316,6 +318,18 @@ fn move_point(args: &Args) -> Result<Vec<String>, String> {
         .map(|pull| (pull.name.clone(), pull.spot.of(&co)))
         .collect();
     said.insert(0, format!("moved {count} points, the furthest {far:.3} units; the named ones by:"));
+    // What goes along as part of a whole is said to do so.
+    let missed = moves.pulls.iter().filter(|pull| {
+        let part = pull.spot.corners.iter().any(|&v| spread.carried[v]);
+        (pull.name == name || !part) && distance(pull.spot.of(&by), pull.by) > OFF * norm(pull.by).max(ELSEWHERE * unit)
+    });
+    let mut missed: Vec<String> = missed
+        .map(|pull| format!("{} by {:.3}", pull.name, distance(pull.spot.of(&by), pull.by) / unit))
+        .collect();
+    missed.dedup();
+    if !missed.is_empty() {
+        said.push(format!("not where they were told to go, in units: {}", missed.join(", ")));
+    }
     // Where a lock is in the way, that is the reason for all else.
     said.extend(spread.locks.clone().or_else(|| follow::swell(&marked, &moves, &spread)));
     said.extend(of_way);

@@ -8,7 +8,7 @@ picture; a sheet of rules says how each is found exactly and what else moves whe
 - **fits** the mesh on another model of the same kind: the faces stay, the shape becomes that of the other model.
 
 ```
-meshdesk mold mark    --work <folder> --rules <file> --view <picture> --at "<point>=<x>,<y> ..." [--drop <names>]
+meshdesk mold mark    --work <folder> --view <name> --at "<point>=<x>,<y> ..." [--rules <file>] [--drop <names>]
 meshdesk mold measure --work <folder> [--against <file>]
 meshdesk mold move <point> --work <folder> --by <way>=<n>,... | --to <share> | --scale <n>  [--alone]
 meshdesk mold fit     --work <folder>
@@ -180,12 +180,15 @@ A unit is always as long as the two points are apart now. After one of them move
 - 0.02 units are just seen, 0.05 is a clear change, 0.15 another model. For `--scale` 1.05 is just seen, 1.15 clear
   and 1.3 another model.
 - One point is told at a time. What the rules say follows it goes along, all other points stay where they are, and
-  further than about one unit away nothing moves.
+  further than about one unit away nothing moves but what hangs on what did.
 - So move the ends first and what lies between them after that. What the rules
   say follows an end goes along with it; `--alone` leaves it.
 - Points beside the middle move on both sides.
-- Parts that hang loose go along with the surface around them; the further off, the more of it counts, so that a
-  long strand is not bent where the surface nearest to it changes. A small one, such as a button, keeps its form.
+- A thin strip goes along with what it hangs on, all the way to its end, whatever else is near it. With a named point on
+  it, it bends to where that goes. To have the end stay, pick a point there too.
+- Pieces that hang on nothing go along with the surface nearest to them; the further off it is, the more evenly the
+  piece bends, so that a long strand is not torn between two surfaces that go different ways. A small one, such as a
+  button, keeps its form.
 - Locked points stay. When what is to move is locked, nothing is changed and the locks are named. After `fit` and
   `comb tidy`, `unlock` the parts that go along, such as the rows around a rim, or what moves folds against them.
 - What the mesh lies on goes along, so `comb tidy` keeps the new form: its own shape, and the source it was made from
@@ -194,11 +197,13 @@ A unit is always as long as the two points are apart now. After one of them move
 - A part that goes along with one point keeps its form when that point moves. When another point on it or beside it is
   moved by itself it bends: moving only the upper edge of an opening bends the
   opening and what is behind it.
-- The change is always applied, as far as it goes without the mesh running through itself. Judge it, and use `undo`.
+- The change is always applied, as far as it goes without the mesh running through itself. Parts that ran through each
+  other before may stay so; `comb tidy` pulls them apart. Judge it, and use `undo`.
 
 | `move` says | Meaning |
 |---|---|
 | `the named ones by` | how far each point went, on the first side; what followed is in the list too |
+| `not where they were told to go, in units: <point> by <n>` | the point went another way than it was told, or not as far; the lines below it mostly say why. `undo`, and move what is in the way, or this one less |
 | `<n> points go with <point> as they are` | a part that was kept whole |
 | `partly on points that stay, as they are locked by <name> ...` | what lies there cannot go as told. `undo`, `unlock <name>`, and move again |
 | `around point <v> the surface swells ...` | a named point close by stays where it is, so the surface between the two is pushed out. `undo`, and move the other one or less |

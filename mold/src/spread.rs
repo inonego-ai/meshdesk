@@ -6,7 +6,7 @@ use std::f64::consts::PI;
 
 use meshdesk_core::session::{Body, Session};
 use meshdesk_core::shared::shared;
-use meshdesk_core::surface::Surface;
+use meshdesk_core::surface::{Spot, Surface};
 use meshdesk_core::system::{ALL, M3, System, part, scaled};
 use meshdesk_core::vec3::*;
 
@@ -113,21 +113,35 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
     live.sort_unstable();
     let near = net.far(co, live, REACH * unit);
 
-    // Thin strips that hang on by one end would whip about; they go with what is beside them.
-    let mut beside = vec![false; count];
+    // Thin strips that hang on by one end would whip about; they go with what they hang on.
+    let mut hangs = vec![false; count];
     let (around, share, long) = STRIP;
-    let mut open: Vec<usize> = near.keys().copied().filter(|&v| bent(v) && carried[v].is_none()).collect();
-    open.sort_unstable();
-    let thin: Vec<usize> = shared(&open, 64, |&v, out| {
-        // In the same order each time, as the sum depends on it a little.
-        let mut disk: Vec<usize> = net.far(co, [v], around * unit).into_keys().collect();
-        disk.sort_unstable();
-        let area: f64 = disk.iter().map(|&w| net.area[w]).sum();
-        if area < share * PI * (around * unit).powi(2) {
-            out.push(v);
-        }
-    });
+    let mut thin: Vec<usize> = Vec::new();
+    let mut seen: HashSet<usize> = near.keys().copied().collect();
+    let mut open: Vec<usize> = near.keys().copied().collect();
+    while !open.is_empty() {
+        open.retain(|&v| bent(v) && carried[v].is_none());
+        open.sort_unstable();
+        let found = shared(&open, 64, |&v, out| {
+            // In the same order each time, as the sum depends on it a little.
+            let mut disk: Vec<usize> = net.far(co, [v], around * unit).into_keys().collect();
+            disk.sort_unstable();
+            let area: f64 = disk.iter().map(|&w| net.area[w]).sum();
+            if area < share * PI * (around * unit).powi(2) {
+                out.push(v);
+            }
+        });
+        // One that begins near by goes as a whole, however long it is.
+        let next = found.iter().flat_map(|&v| &net.near[v]).map(|near| near.0);
+        open = next.filter(|&w| seen.insert(w)).collect();
+        thin.extend(found);
+    }
+    // One with a named point on it is told where to go, so it bends like the rest.
+    let picked: HashSet<usize> = moves.pulls.iter().flat_map(|pull| on(&pull.spot)).map(|v| net.first[v]).collect();
     for strip in net.groups(&thin) {
+        if strip.iter().any(|v| picked.contains(v)) {
+            continue;
+        }
         let (low, high) = span(strip.iter().map(|&v| co[v]));
         if distance(low, high) < long * unit {
             continue;
@@ -139,7 +153,7 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
                 strip.iter().for_each(|&v| carried[v] = Some(carriers.len()));
                 carriers.push(Carrier::Opening(&moves.openings[at]));
             }
-            None => strip.iter().for_each(|&v| beside[v] = true),
+            None => strip.iter().for_each(|&v| hangs[v] = true),
         }
     }
 
@@ -161,7 +175,7 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
         (0..count).filter(|&v| locked(v)).for_each(|v| stands[net.first[v]] = true);
         stands
     };
-    let is_free = |v: usize| bent(v) && !beside[v] && carried[v].is_none() && !stands[v] && near.contains_key(&v);
+    let is_free = |v: usize| bent(v) && !hangs[v] && carried[v].is_none() && !stands[v] && near.contains_key(&v);
     let free: Vec<usize> = used.iter().copied().filter(|&v| is_free(v)).collect();
     // An edge need not be told where to go when the surface inside of it does: that says more exactly how the surface
     // beside it bends.
@@ -175,7 +189,7 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
     let mut given: Vec<([usize; 3], V3, V3, bool)> = Vec::new();
     for pull in moves.pulls.iter().filter(|pull| told(&pull.name)) {
         let corners = pull.spot.corners;
-        let on: Vec<usize> = (0..3).filter(|&k| pull.spot.parts[k] > SLIGHT).map(|k| corners[k]).collect();
+        let on: Vec<usize> = on(&pull.spot).collect();
         if pull.by != ZERO && on.iter().all(|&v| locked(v)) {
             return Err(held(session, &pull.name, |v| on.contains(&v)));
         }
@@ -195,9 +209,11 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
 
     if !free.is_empty() {
         let mut system = System::new(session, &free);
+        // What hangs on the surface does not hold it.
+        let holds = |v: usize| net.near[v].iter().filter(|near| !hangs[near.0]);
         let laplacian = |v: usize| {
-            let (mut points, mut weights) = (vec![v], vec![net.near[v].iter().map(|near| near.1).sum::<f64>()]);
-            for &(w, weight) in &net.near[v] {
+            let (mut points, mut weights) = (vec![v], vec![holds(v).map(|near| near.1).sum::<f64>()]);
+            for &(w, weight) in holds(v) {
                 points.push(w);
                 weights.push(-weight);
             }
@@ -206,7 +222,7 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
         let small = 1e-6 * unit * unit;
         let mut weight = 0.0;
         for &v in &used {
-            if is_free(v) || net.near[v].iter().any(|&(w, _)| is_free(w)) {
+            if !hangs[v] && (is_free(v) || holds(v).any(|&(w, _)| is_free(w))) {
                 let (points, weights) = laplacian(v);
                 // A place as it was is no bend, so only the moves count.
                 let rest = system.still(&by, &points, &weights);
@@ -221,7 +237,7 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
         for (corners, parts, target, alone) in &given {
             let kept = corners.iter().copied().zip(*parts);
             // The share of what cannot follow is not to be made up for by the others.
-            let follows = |v: usize| carried[v].is_none() && !beside[v] && !stands[v];
+            let follows = |v: usize| carried[v].is_none() && !hangs[v] && !stands[v];
             let kept: Vec<(usize, f64)> = kept.filter(|&(v, _)| follows(v)).collect();
             let whole: f64 = kept.iter().map(|kept| kept.1).sum();
             if whole < SLIGHT || !kept.iter().any(|kept| is_free(kept.0)) {
@@ -243,14 +259,15 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
         free.iter().for_each(|&v| by[v] = sub(placed[v], system.from[v]));
     }
 
+    let hanging: Vec<usize> = used.iter().copied().filter(|&v| hangs[v] && !stands[v]).collect();
+    let moves = net.even(session, &hanging, &by, &[])?;
+    hanging.iter().zip(moves).for_each(|(&v, moved)| by[v] = moved);
+
     // All that is not bent goes with what is around it that is.
-    let under = Under::new(&net, co, |v| bent(v) && !beside[v], unit);
-    for v in used.iter().copied().filter(|&v| beside[v] && !stands[v]) {
-        by[v] = under.nearest(v, &by);
-    }
+    let under = Under::new(session, &net, bent, unit);
     for piece in loose.values() {
         let own: Vec<usize> = piece.iter().copied().filter(|&v| carried[v].is_none()).collect();
-        let moves = under.along(&own, &by);
+        let moves = under.along(&own, &by)?;
         own.iter().zip(moves).for_each(|(&v, moved)| by[v] = moved);
     }
     let by = (0..count).map(|v| if locked(v) { ZERO } else { by[net.first[v]] }).collect();
@@ -263,6 +280,12 @@ pub fn spread(session: &Session, marked: &Marked, rules: &Rules, moves: &Moves) 
         )
     });
     Ok(Spread { by, carried, said, locks })
+}
+
+/// The points that a place counts as being on.
+fn on(spot: &Spot) -> impl Iterator<Item = usize> {
+    let Spot { corners, parts } = *spot;
+    (0..3).filter(move |&k| parts[k] > SLIGHT).map(move |k| corners[k])
 }
 
 fn held(session: &Session, what: &str, these: impl Fn(usize) -> bool) -> String {

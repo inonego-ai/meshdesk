@@ -126,7 +126,7 @@ impl Made {
         for (round, along) in rounds.iter().zip(along) {
             let next: HashMap<usize, usize> =
                 if along { next.clone() } else { next.iter().map(|(&a, &b)| (b, a)).collect() };
-            let seats: Vec<Option<usize>> = round.iter().map(|pass| self.seat(session, part, ends(pass).0)).collect();
+            let seats: Vec<Option<usize>> = round.iter().map(|pass| Self::seat(session, part, ends(pass).0)).collect();
             // From one point that is known to the next, and in between to the points that came to the plan since.
             let first = seats.iter().position(Option::is_some).ok_or_else(changed)?;
             let count = round.len();
@@ -143,7 +143,7 @@ impl Made {
         Ok(())
     }
 
-    fn seat(&self, session: &Session, part: &str, name: &str) -> Option<usize> {
+    fn seat(session: &Session, part: &str, name: &str) -> Option<usize> {
         let kept = || session.point_setting(NAME, part, name).and_then(|points| points.first().copied());
         number(name).or_else(kept)
     }

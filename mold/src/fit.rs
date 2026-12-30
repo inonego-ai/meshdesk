@@ -298,9 +298,9 @@ pub fn fit(edit: &mut Edit, rules: &Rules) -> Result<Fitted, String> {
     // What nobody sees goes along with where all else ended.
     by = co.iter().zip(start).map(|(&now, &was)| sub(now, was)).collect();
     pocket::follow(&mesh.form, net, &pockets, &mut by)?;
-    let under = Under::new(net, start, bent, unit);
+    let under = Under::new(session, net, bent, unit);
     for piece in net.loose(bent).values() {
-        let moves = under.along(piece, &by);
+        let moves = under.along(piece, &by)?;
         piece.iter().zip(moves).for_each(|(&v, moved)| by[v] = moved);
     }
     let co: Vec<V3> = (0..start.len()).map(|v| add(start[v], by[net.first[v]])).collect();
