@@ -2,12 +2,11 @@
 //! each other, no corner of a face too wide, and no quad folded. The first two always hold; the others give way where
 //! they would take too much.
 
-use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use meshdesk_core::boxes::{Boxes, span};
-use meshdesk_core::faces::{Among, BENT, FLAT, Fold, Parts, Through, halves, quads};
-use meshdesk_core::mesh::{Edge, Mesh, face_area, key, steps};
+use meshdesk_core::faces::{Among, BENT, FLAT, Fold, Parts, halves, quads};
+use meshdesk_core::mesh::{Edge, Mesh, face_area, key};
 use meshdesk_core::shared::shared;
 use meshdesk_core::vec3::*;
 
@@ -22,8 +21,6 @@ pub const LESS: f64 = 1.0;
 pub const PUSH: f64 = 2.0;
 /// How much a line that points slide along comes before the rest: they leave it only where a limit is in the way.
 pub const FIRM: f64 = 100.0;
-/// Cells: the same to pull out what runs through each other, which comes before such lines, open corners and folds.
-const PULL: f64 = 8.0 * FIRM;
 /// Cells: how near two parts of the mesh may come. Parts nearer than twice this may close half of what is between them.
 pub const GAP: f64 = 0.05;
 /// Cells: parts nearer than this are kept from each other from the start; others join when they would meet.
@@ -257,56 +254,6 @@ fn gap(
     let before = norm(way(&shares(opened), opened));
     let points = now.map(|(v, share)| (v, scale(apart, share / far))).to_vec();
     Some(Limit { name, points, least: (GAP * cell).min(before / 2.0).min(far), most: None, cell })
-}
-
-/// A limit for every edge that runs through a face: how far it is from being out again. That is with one of its ends
-/// back through the face, past a side of the face where the surface does not go on, or over the ridge of a quad that is
-/// not flat; whichever takes those of the points that are `moving` the least way. What is the same way for several
-/// edges is one limit.
-pub fn tangles(mesh: &Mesh, co: &[V3], size: &[f64], moving: &[bool], through: &Through) -> Vec<Limit> {
-    let takes = |shares: &Shares| {
-        let own = shares.iter().filter(|(v, _)| moving[*v]).map(|(_, share)| share * share).sum::<f64>();
-        norm(way(shares, co)) / own.sqrt()
-    };
-    // Whether an edge that goes past a side of a face would run through the face behind that side.
-    let goes_on = |f: usize, (c, d): Edge, out: V3| {
-        let into = |g: usize| mesh.faces[g].iter().map(|&v| dot(out, sub(co[v], co[c]))).sum::<f64>();
-        mesh.faces_at(c, d).iter().any(|&g| g != f && into(g) > 0.0)
-    };
-    let limit = |&((a, b), f): &(Edge, usize)| {
-        let face = &mesh.faces[f];
-        let ends = [a, b].into_iter().filter(|v| !face.contains(v));
-        let halved = |v| halves(face).enumerate().map(move |(i, three)| ((5, [v, f, i, 0]), over(co, v, three)));
-        let back = ends.flat_map(halved);
-        let other = |(c, d): Edge| ![a, b].iter().any(|&v| v == c || v == d);
-        let sides = steps(face, true).into_iter().filter(|&side| other(side));
-        // The two edges have one name, whichever of them runs through a face of the other.
-        let named = |side: Edge| {
-            let (one, two) = ((a, b).min(side), (a, b).max(side));
-            ((6, [one.0, one.1, two.0, two.1]), beside(co, (a, b), side))
-        };
-        let past = sides.map(|(c, d)| (key(c, d), named(key(c, d))));
-        let past = past.filter(|(side, (_, shares))| !goes_on(f, *side, scale(way(shares, co), -1.0)));
-        // A quad that is not flat is highest along a diagonal, and an edge may only cut through that ridge.
-        let quad: Option<[usize; 4]> = face.as_slice().try_into().ok();
-        let ridges = quad.into_iter().flat_map(|[a, b, c, d]| [((a, c), [b, d]), ((b, d), [a, c])]);
-        let over = ridges.filter(|(ridge, _)| other(*ridge)).map(|((c, d), others)| (c, others, named(key(c, d))));
-        let over = over.filter(|(c, others, (_, shares))| {
-            let into = way(shares, co);
-            others.iter().all(|&v| dot(into, sub(co[v], co[*c])) >= 0.0)
-        });
-        let ways = back.chain(past.map(|past| past.1)).chain(over.map(|over| over.2));
-        let ways = ways.filter(|(_, shares)| takes(shares).is_finite());
-        let (name, shares) = ways.min_by(|one, two| takes(&one.1).total_cmp(&takes(&two.1)))?;
-        let far = norm(way(&shares, co));
-        let cell = least(&shares, size);
-        // One that only just runs through is on no side yet that it could be told from.
-        let out = scale(way(&shares, co), -1.0 / far);
-        let points = shares.map(|(v, share)| (v, scale(out, share))).to_vec();
-        let limit = Limit { name, points, least: GAP * cell, most: Some(PULL), cell };
-        (far > 1e-9 * cell).then_some((name, limit))
-    };
-    through.iter().filter_map(limit).collect::<BTreeMap<_, _>>().into_values().collect()
 }
 
 /// An error where there are more limits than there is room for.

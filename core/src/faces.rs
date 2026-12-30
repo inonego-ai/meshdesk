@@ -309,6 +309,11 @@ fn pierces(p: V3, q: V3, [a, b, c]: [V3; 3], inner: impl Fn(usize) -> bool) -> b
 /// Edges that run through faces: (edge, number of the face).
 pub type Through = BTreeSet<(Edge, usize)>;
 
+/// Those of them where a piece of the mesh runs through itself. Pieces that lie in one another were put there.
+pub fn itself(mesh: &Mesh, through: &Through) -> Through {
+    through.iter().filter(|((a, _), f)| mesh.piece[*a] == mesh.piece[mesh.faces[*f][0]]).copied().collect()
+}
+
 /// How many times edges may run through faces where each is listed: 1 GB of them, as a tidying keeps some lists at
 /// once.
 const LISTED: usize = (1 << 30) / (6 * size_of::<(Edge, usize)>());

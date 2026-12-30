@@ -9,9 +9,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::balance::{Bound, balanced};
+use crate::balance::Balance;
 use crate::factor::{Factor, Order};
-use crate::limits::{GAP, LESS, Limit, NEAR, Name, PUSH, corners, folds, gaps, met, tangles, turns};
+use crate::limits::{GAP, LESS, Limit, NEAR, Name, PUSH, corners, folds, gaps, met, turns};
 use crate::system::System;
 use meshdesk_core::faces::{Among, OVER, Parts, Through};
 use meshdesk_core::matrix::{M3, part, scaled, times};
@@ -28,12 +28,6 @@ pub const TURNS: usize = 60;
 const STILL: f64 = 1e-2;
 /// The part of all that was gained so far that a turn has to gain for another one to follow.
 const GAIN: f64 = 3e-4;
-/// How many turns pulling out may go on without less running through each other. Where it helps, it takes few.
-const WAIT: usize = 8;
-/// One in how many a turn of pulling out has to take apart. A mesh that is too crumpled for that stays so.
-const APART: usize = 50;
-/// How often parts that would meet join the limits in one turn, and faces that would turn over are held firmer.
-const JOINS: usize = 5;
 /// Degrees: how much further than allowed a face may turn, for what the numbers are off by.
 const SLACK: f64 = 1e-6;
 /// How often the way of points that would break something is halved before they stay where they are.
@@ -114,34 +108,24 @@ impl Aim {
             right[i] = times(&open[i], right[i]);
         }
         let factor = system.factored(&more, &open, &self.order)?;
-        Ok(Turn { aim: self, now: now.to_vec(), on: factor.solve(&right), open, factor })
+        let on = factor.solve(&right);
+        Ok(Turn { aim: self, now: now.to_vec(), on, open, factor, given: Vec::new(), balance: Balance::default() })
     }
 
-    /// A limit over how the rows go on from `now` instead of the points; none for one that is the mirror image of
-    /// another.
-    fn bound(&self, limit: &Limit, now: &[V3]) -> Option<Bound> {
-        let system = &self.system;
-        let (mut least, mut here, mut across) = (limit.least, false, false);
-        let rows = limit.points.iter().map(|&(v, way)| {
-            least -= dot(system.from[v], way);
-            let Some(seat) = system.seat[v] else { return (0, ZERO) };
-            across |= seat.image;
-            here |= !seat.image && system.paired[seat.row];
-            let way = [0, 1, 2].map(|k| seat.turn[k] * way[k]);
-            least -= dot(now[seat.row], way);
-            (seat.row, way)
-        });
-        let rows = rows.collect();
-        if across && !here {
-            return None;
-        }
-        // One on this half alone stands for its image too.
-        let both = if here && !across { 2.0 } else { 1.0 };
+    /// The most force that a limit may push with.
+    fn most(&self, limit: &Limit, least: f64, share: f64) -> f64 {
         // What is not kept where the way begins may not be to be had at all, so it does not push for all it is worth.
         let most = limit.most.or((least > 1e-9 * limit.cell).then_some(PUSH));
-        let most = most.map_or(f64::MAX, |cells| both * cells * self.hold / limit.cell);
-        Some(Bound { name: limit.name, rows, least, most, cell: limit.cell })
+        most.map_or(f64::MAX, |cells| share * cells * self.hold / limit.cell)
     }
+}
+
+/// A limit as it was given: its least, how much more that is than what is left of it for the rows to go, and how many
+/// limits it stands for.
+struct Given {
+    least: f64,
+    done: f64,
+    share: f64,
 }
 
 /// One step from the ways `now`, to be solved within limits.
@@ -152,15 +136,53 @@ struct Turn<'a> {
     on: Vec<V3>,
     open: Vec<M3>,
     factor: Factor<'a>,
+    /// The limits so far, over how the rows go on from `now` instead of the points.
+    given: Vec<Given>,
+    balance: Balance,
 }
 
 impl Turn<'_> {
-    /// Where the rows go within the limits. `forces` is what each limit pushed with last time, and is what it pushes
-    /// with afterwards.
-    fn within(&self, limits: &[Limit], forces: &mut BTreeMap<Name, f64>) -> Result<Vec<V3>, String> {
-        let bounds: Vec<Bound> = limits.iter().filter_map(|limit| self.aim.bound(limit, &self.now)).collect();
-        let on = balanced(self.on.clone(), &self.factor, &self.open, self.aim.hold, &bounds, forces)?;
+    /// Where the rows go within the limits: those of the last time, of which only the least may have changed, and
+    /// others after them. `forces` is what each limit pushed with last time, and is what it pushes with afterwards.
+    fn within(&mut self, limits: &[Limit], forces: &mut BTreeMap<Name, f64>) -> Result<Vec<V3>, String> {
+        let first = self.given.len();
+        for (i, (limit, given)) in limits.iter().zip(&mut self.given).enumerate() {
+            if limit.least != given.least {
+                given.least = limit.least;
+                let least = limit.least - given.done;
+                self.balance.change(i, least, self.aim.most(limit, least, given.share));
+            }
+        }
+        limits[first..].iter().for_each(|limit| self.add(limit));
+        self.balance.recall(first, forces);
+        let on = self.balance.balanced(&self.on, &self.factor, &self.open, self.aim.hold)?;
+        *forces = self.balance.forces();
         Ok(self.now.iter().zip(on).map(|(&now, on)| add(now, on)).collect())
+    }
+
+    fn add(&mut self, limit: &Limit) {
+        let system = &self.aim.system;
+        let (mut done, mut here, mut across) = (0.0, false, false);
+        let mut rows = Vec::with_capacity(limit.points.len());
+        for &(v, way) in &limit.points {
+            done += dot(system.from[v], way);
+            let Some(seat) = system.seat[v] else { continue };
+            across |= seat.image;
+            here |= !seat.image && system.paired[seat.row];
+            let way = [0, 1, 2].map(|k| seat.turn[k] * way[k]);
+            done += dot(self.now[seat.row], way);
+            rows.push((seat.row, way));
+        }
+        // One that is the mirror image of another has nothing to say, and one on this half alone stands for its image
+        // too.
+        if across && !here {
+            rows.clear();
+        }
+        let share = if here && !across { 2.0 } else { 1.0 };
+        let least = if rows.is_empty() { f64::NEG_INFINITY } else { limit.least - done };
+        let most = self.aim.most(limit, least, share);
+        self.given.push(Given { least: limit.least, done, share });
+        self.balance.add(limit.name, rows.into_iter(), least, most, limit.cell);
     }
 }
 
@@ -170,7 +192,7 @@ struct State {
     x: Vec<V3>,
     co: Vec<V3>,
     through: Through,
-    /// The limits that may give way: corners, folds and what is pulled out.
+    /// The limits that may give way: corners and folds.
     soft: Vec<Limit>,
     cost: f64,
 }
@@ -200,8 +222,7 @@ pub struct Within<'a> {
     pub moving: &'a [bool],
     /// How the mesh was before: nothing has to be further from breaking than it was there.
     pub opened: &'a [V3],
-    /// Whether what was wrong before is put right on the way: corners pressed flat and folded quads open, and what runs
-    /// through each other is pulled out.
+    /// Whether corners that were pressed flat before and quads that were folded open on the way.
     pub shapes: bool,
     /// How often the limits are looked at anew at most.
     pub turns: usize,
@@ -230,14 +251,11 @@ impl Within<'_> {
 
         let through = parts.through(opened)?;
         let tangled = parts.around(&through);
-        let state = |x: Vec<V3>, co: Vec<V3>, through: Through, pull: bool| {
+        let state = |x: Vec<V3>, co: Vec<V3>, through: Through| {
             let mut soft = Vec::new();
             if self.shapes {
                 soft.extend(corners(mesh, &co, opened, size, moving));
                 soft.extend(folds(mesh, &co, opened, size, moving, &tangled));
-            }
-            if pull {
-                soft.extend(tangles(mesh, &co, size, moving, &through));
             }
             let cost = to.cost(&x, &co, &soft);
             State { x, co, through, soft, cost }
@@ -245,20 +263,19 @@ impl Within<'_> {
         let places = |x: &[V3]| session.mirrored(to.system.places(x));
         let x = vec![ZERO; to.system.points.len()];
         let co = to.system.places(&x);
-        let mut now = state(x, co, through, false);
+        let mut now = state(x, co, through);
         // Where the least runs through each other: how much, and the places.
         let mut best = (now.through.len(), now.co.clone());
         let mut forces = BTreeMap::new();
         // How often the way of each row was halved in a turn.
         let mut halved = vec![0; now.x.len()];
         // One turn. None where it leads nowhere, and an error where it takes too much memory.
-        let mut go_on = |now: &mut State, near: f64, pull: bool| -> Result<Option<State>, String> {
-            // A tangle may shift while it comes apart, but not grow or spread. On its way out a part may run through
-            // more of what is there.
+        let mut go_on = |now: &mut State, near: f64| -> Result<Option<State>, String> {
+            // A tangle may shift while it comes apart, but not grow or spread.
             let tangle = parts.around(&now.through);
             let within =
                 |&((a, b), f): &(Edge, usize)| mesh.faces[f].iter().chain([&a, &b]).all(|&v| tangle[v]);
-            let fine = |through: &Through| (pull || through.len() <= now.through.len()) && through.iter().all(within);
+            let fine = |through: &Through| through.len() <= now.through.len() && through.iter().all(within);
             let mut limits = std::mem::take(&mut now.soft);
             gaps(&mut limits, &half, &now.co, opened, size, &tangle, near)?;
             // How far each face may turn in this turn.
@@ -269,55 +286,52 @@ impl Within<'_> {
             halved.fill(0);
             let mut turn = to.turn(&now.x, &vec![false; halved.len()])?;
             let mut aim = turn.within(&limits, &mut forces)?;
-            // What would still meet on the way there joins the limits, and faces that would turn over are held firmer.
-            // Where that is not enough, the points there go only a part of their way.
-            let mut seen = now.through.clone();
-            let mut joins = 0;
+            // What would still meet on the way there joins the limits once, and faces that would turn over are held
+            // firmer. Where that is not enough, the points there go only a part of their way, and all others give way to
+            // that.
+            let mut joined = false;
             loop {
                 let co = places(&aim);
                 let (ahead, over) = (parts.through(&co)?, over(&co));
                 if fine(&ahead) && over.is_empty() {
                     break;
                 }
-                let fresh: Vec<(Edge, usize)> = ahead.difference(&seen).copied().collect();
-                if joins < JOINS && !(fresh.is_empty() && over.is_empty()) {
-                    joins += 1;
+                let fresh: Vec<(Edge, usize)> = ahead.difference(&now.through).copied().collect();
+                if !joined && !(fresh.is_empty() && over.is_empty()) {
+                    joined = true;
                     met(&mut limits, mesh, &now.co, opened, size, &fresh)?;
-                    seen.extend(fresh);
                     over.iter().for_each(|&(k, further)| allowed[k] -= further + LESS);
                     let firmer = turns(mesh, &among, &allowed, &now.co, size);
                     firmer.into_iter().enumerate().for_each(|(k, limit)| limits[first_turn + k] = limit);
-                } else {
-                    let row = |&v: &usize| to.system.seat[v].map(|seat| seat.row);
-                    let going = |f: usize| mesh.faces[f].iter().filter_map(row).any(|row| halved[row] < PARTS);
-                    let mut wrong = Vec::new();
-                    for among in over.iter().map(|&(k, _)| &among[k]) {
-                        // Those around it only where the face itself stays where it is already.
-                        let faces = if going(among.face) { &[among.face] } else { among.beside.as_slice() };
-                        wrong.extend(faces.iter().flat_map(|&f| &mesh.faces[f]));
-                    }
-                    for ((a, b), f) in ahead.difference(&now.through) {
-                        wrong.extend(mesh.faces[*f].iter().chain([a, b]));
-                    }
-                    let rows = wrong.into_iter().filter_map(row).filter(|&row| halved[row] < PARTS);
-                    let rows: BTreeSet<usize> = rows.collect();
-                    if rows.is_empty() {
-                        break;
-                    }
-                    let mut from = now.x.clone();
-                    for i in 0..from.len() {
-                        if rows.contains(&i) {
-                            halved[i] += 1;
-                        }
-                        let share = match halved[i] {
-                            0 | PARTS => 0.0,
-                            _ if rows.contains(&i) => 0.5,
-                            _ => 1.0,
-                        };
-                        from[i] = add(from[i], scale(sub(aim[i], from[i]), share));
-                    }
-                    turn = to.turn(&from, &halved.iter().map(|&halved| halved > 0).collect::<Vec<_>>())?;
+                    aim = turn.within(&limits, &mut forces)?;
+                    continue;
                 }
+                let row = |&v: &usize| to.system.seat[v].map(|seat| seat.row);
+                let going = |f: usize| mesh.faces[f].iter().filter_map(row).any(|row| halved[row] < PARTS);
+                let mut wrong = Vec::new();
+                for among in over.iter().map(|&(k, _)| &among[k]) {
+                    // Those around it only where the face itself stays where it is already.
+                    let faces = if going(among.face) { &[among.face] } else { among.beside.as_slice() };
+                    wrong.extend(faces.iter().flat_map(|&f| &mesh.faces[f]));
+                }
+                for ((a, b), f) in &fresh {
+                    wrong.extend(mesh.faces[*f].iter().chain([a, b]));
+                }
+                let rows = wrong.into_iter().filter_map(row).filter(|&row| halved[row] < PARTS);
+                let rows: BTreeSet<usize> = rows.collect();
+                if rows.is_empty() {
+                    break;
+                }
+                for (i, aim) in aim.iter_mut().enumerate() {
+                    halved[i] += rows.contains(&i) as usize;
+                    let share = match halved[i] {
+                        0 | PARTS => 0.0,
+                        _ if rows.contains(&i) => 0.5,
+                        _ => 1.0,
+                    };
+                    *aim = add(now.x[i], scale(sub(*aim, now.x[i]), share));
+                }
+                turn = to.turn(&aim, &halved.iter().map(|&halved| halved > 0).collect::<Vec<_>>())?;
                 aim = turn.within(&limits, &mut forces)?;
             }
 
@@ -330,55 +344,41 @@ impl Within<'_> {
                 if !fine(&through) || !over(&co).is_empty() {
                     return Ok(None);
                 }
-                Ok(Some(state(x, co, through, pull)).filter(|next| next.better(now)))
+                Ok(Some(state(x, co, through)).filter(|next| next.better(now)))
             };
             (0..HALVES).map(step).find_map(Result::transpose).transpose()
         };
         let (mut turned, mut short) = (false, false);
-        // Most of what runs through each other comes apart on the way to a smoother place, and to the right side. Only
-        // what is left then is pulled out, the shortest way.
-        for pull in [false, true] {
-            if pull {
-                if !self.shapes || short || now.through.is_empty() {
+        let start = now.cost;
+        let mut near = NEAR;
+        for _ in 0..self.turns {
+            let missed = to.missed(&now.co, &now.soft);
+            let next = match go_on(&mut now, near) {
+                // What it came to so far is worth more than nothing.
+                Err(_) if turned => {
+                    short = true;
                     break;
                 }
-                now = state(now.x, now.co, now.through, pull);
+                next => next?,
+            };
+            let Some(next) = next else {
+                break;
+            };
+            if next.through.len() <= best.0 {
+                best = (next.through.len(), next.co.clone());
             }
-            let start = now.cost;
-            let mut near = NEAR;
-            let mut waited = 0;
-            for _ in 0..self.turns {
-                let missed = to.missed(&now.co, &now.soft);
-                let next = match go_on(&mut now, near, pull) {
-                    // What it came to so far is worth more than nothing.
-                    Err(_) if turned => {
-                        short = true;
-                        break;
-                    }
-                    next => next?,
-                };
-                let Some(next) = next else {
-                    break;
-                };
-                waited = if next.through.len() < best.0 { 0 } else { waited + 1 };
-                if next.through.len() <= best.0 {
-                    best = (next.through.len(), next.co.clone());
-                }
-                let (before, after) = (now.through.len(), next.through.len());
-                let crumpled = pull && before.saturating_sub(after) < before / APART;
-                let cells = |i: usize| distance(next.x[i], now.x[i]) / size[to.system.points[i]];
-                let moved = (0..now.x.len()).map(cells).fold(0.0, f64::max);
-                // What came apart is worth another turn, whatever it cost.
-                let gained = if after < before { f64::MAX } else { now.cost - next.cost };
-                // Where it went past limits, as they turn on the way, the next one makes that good.
-                let past = to.missed(&next.co, &next.soft) > missed;
-                now = next;
-                turned = true;
-                // The next turn will hardly go further than this one did; what it meets beyond that still joins.
-                near = (2.0 * moved + 4.0 * GAP).min(NEAR);
-                if moved < STILL || !past && gained < GAIN * (start - now.cost) || pull && waited == WAIT || crumpled {
-                    break;
-                }
+            let cells = |i: usize| distance(next.x[i], now.x[i]) / size[to.system.points[i]];
+            let moved = (0..now.x.len()).map(cells).fold(0.0, f64::max);
+            // What came apart is worth another turn, whatever it cost.
+            let gained = if next.through.len() < now.through.len() { f64::MAX } else { now.cost - next.cost };
+            // Where it went past limits, as they turn on the way, the next one makes that good.
+            let past = to.missed(&next.co, &next.soft) > missed;
+            now = next;
+            turned = true;
+            // The next turn will hardly go further than this one did; what it meets beyond that still joins.
+            near = (2.0 * moved + 4.0 * GAP).min(NEAR);
+            if moved < STILL || !past && gained < GAIN * (start - now.cost) {
+                break;
             }
         }
         let stuck = |&v: &usize| to.system.seat[v].is_some_and(|seat| halved[seat.row] == PARTS);

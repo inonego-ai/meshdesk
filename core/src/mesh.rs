@@ -115,6 +115,8 @@ pub struct Mesh {
     pub count: usize,
     pub edges: Vec<Edge>,
     pub neighbors: Vec<Vec<usize>>,
+    /// The piece each point belongs to, by the first point of it. Points that edges lead between are in one.
+    pub piece: Vec<usize>,
     pub boundary: Vec<bool>,
     joined: Joined,
     pub faces_of: Vec<Vec<usize>>,
@@ -139,6 +141,19 @@ impl Mesh {
             neighbors[b].push(a);
         }
         neighbors.iter_mut().for_each(|near| near.sort_unstable());
+        let mut piece: Vec<usize> = (0..count).collect();
+        for first in 0..count {
+            // One that belongs to an earlier point is reached from there, with all of its own.
+            let mut going = if piece[first] == first { vec![first] } else { Vec::new() };
+            while let Some(v) = going.pop() {
+                for &w in neighbors[v].iter().filter(|&&w| w > first) {
+                    if piece[w] == w {
+                        piece[w] = first;
+                        going.push(w);
+                    }
+                }
+            }
+        }
         let mut boundary = vec![false; count];
         for ((a, b), _) in joined.edges().filter(|(_, sides)| sides.faces.len() != 2) {
             (boundary[a], boundary[b]) = (true, true);
@@ -149,7 +164,7 @@ impl Mesh {
         }
         let inner = |v: usize| if boundary[v] { None } else { crossing(&faces, &faces_of[v], v) };
         let cross = (0..count).map(inner).collect();
-        Mesh { faces, count, edges, neighbors, boundary, joined, faces_of, cross }
+        Mesh { faces, count, edges, neighbors, piece, boundary, joined, faces_of, cross }
     }
 
     pub fn faces_at(&self, a: usize, b: usize) -> &[usize] {

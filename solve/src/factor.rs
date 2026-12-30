@@ -4,11 +4,8 @@
 //! taken out says how many of these fill up. So the rows are cut in two along the fewest that lie between, each half
 //! again, and what lies between comes last: a half then never has to do with the other one.
 
-use std::sync::OnceLock;
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::thread;
-
-use meshdesk_core::matrix::{M3, matmul, times, transposed};
+use crate::groups::columns;
+use meshdesk_core::matrix::{M3, times};
 use meshdesk_core::shared::HANDS;
 use meshdesk_core::vec3::*;
 
@@ -18,6 +15,9 @@ const ROOM: f64 = 2.0;
 const SMALL: usize = 24;
 /// How small a part of a piece may be that is cut off.
 const LEAST: f64 = 0.35;
+
+/// So many halves are looked at beside each other.
+pub const SIDE: usize = 8;
 
 /// What is left of a row's own block below this part of it is nothing but what the numbers are off by.
 const LOST: f64 = 1e-15;
@@ -30,8 +30,6 @@ pub struct Order {
     place: Vec<usize>,
     /// For each place the later ones that it has to do with once all before it are out, in their order.
     below: Vec<Vec<u32>>,
-    /// The other way round.
-    before: Vec<Vec<u32>>,
 }
 
 /// Pieces of a net of rows, cut up further and further.
@@ -140,54 +138,25 @@ impl Order {
             }
             below[at] = own;
         }
-        let mut before: Vec<Vec<u32>> = vec![Vec::new(); count];
-        for (at, below) in below.iter().enumerate() {
-            below.iter().for_each(|&to| before[to as usize].push(at as u32));
-        }
-        Order { place, below, before }
-    }
-
-    /// Take out one row from what is given of it, once all before it that it has to do with are `done`. In `left` is
-    /// room for all rows, with nothing in it before and after.
-    fn column(
-        &self,
-        at: usize,
-        given: &[(usize, M3)],
-        done: &[OnceLock<Option<Column>>],
-        left: &mut [M3],
-    ) -> Option<Column> {
-        given.iter().for_each(|&(to, block)| left[to] = block);
-        let whole = (0..3).map(|k| left[at][k][k]).fold(0.0, f64::max);
-        for &from in &self.before[at] {
-            let from = from as usize;
-            let column = done[from].wait().as_ref()?;
-            let below = &self.below[from];
-            let start = below.partition_point(|&to| (to as usize) < at);
-            for (&to, block) in below[start..].iter().zip(&column.blocks[start..]) {
-                take(&mut left[to as usize], block, &column.blocks[start]);
-            }
-        }
-        let end = halved(&std::mem::replace(&mut left[at], [ZERO; 3]), LOST * whole)?;
-        let across = transposed(&end);
-        let block = |&to: &u32| matmul(&std::mem::replace(&mut left[to as usize], [ZERO; 3]), &across);
-        Some(Column { end, blocks: self.below[at].iter().map(block).collect() })
+        Order { place, below }
     }
 }
 
 /// A row once it is taken out.
-struct Column {
-    /// Its own block, turned around.
+pub struct Column {
+    /// The way back from the lower half of its own block.
     end: M3,
     /// One block for each that `below` has there.
     blocks: Vec<M3>,
 }
 
-/// What a thread owes to those that wait for a column. Where it fails before it has one, they learn that there is none.
-struct Owed<'a>(&'a OnceLock<Option<Column>>);
-
-impl Drop for Owed<'_> {
-    fn drop(&mut self) {
-        let _ = self.0.set(None);
+impl Column {
+    /// From the lower half of its own block and those below it.
+    pub fn new(own: M3, blocks: Vec<M3>) -> Column {
+        let [[a, ..], [b, d, _], [c, e, f]] = own;
+        let end =
+            [[1.0 / a, 0.0, 0.0], [-b / (a * d), 1.0 / d, 0.0], [(b * e - c * d) / (a * d * f), -e / (d * f), 1.0 / f]];
+        Column { end, blocks }
     }
 }
 
@@ -215,23 +184,8 @@ impl Factor<'_> {
             let own = row.iter().map(|(w, block)| (order.place[*w], *block)).filter(|(column, _)| *column <= at);
             own.for_each(|(column, block)| given[column].push((at, block)));
         }
-        // Each thread takes the next column and waits for those before it that it needs. Another thread has each of
-        // these already, and the first one of all waits for nothing.
-        let done: Vec<OnceLock<Option<Column>>> = (0..count).map(|_| OnceLock::new()).collect();
-        let next = AtomicUsize::new(0);
-        let hand = || {
-            let mut left = vec![[ZERO; 3]; count];
-            while let Some((at, given)) = Some(next.fetch_add(1, Relaxed)).and_then(|at| Some((at, given.get(at)?))) {
-                let owed = Owed(&done[at]);
-                let _ = owed.0.set(order.column(at, given, &done, &mut left));
-            }
-        };
         let hands = (sizes().map(|size| size * size / 2).sum::<usize>() / WORTH).clamp(1, HANDS);
-        thread::scope(|scope| {
-            (1..hands).for_each(|_| drop(scope.spawn(hand)));
-            hand();
-        });
-        let columns = done.into_iter().map(|column| column.into_inner().flatten()).collect::<Option<_>>();
+        let columns = columns(&order.below, &given, hands, LOST);
         Ok(Factor { order, columns: columns.ok_or("the flow could not be solved")? })
     }
 
@@ -287,11 +241,21 @@ impl Factor<'_> {
 pub struct Half(Vec<(u32, V3)>);
 
 impl Half {
-    /// One value for every place, for the product with many others.
-    pub fn spread(&self, count: usize) -> Vec<V3> {
-        let mut all = vec![ZERO; count];
-        self.0.iter().for_each(|&(at, x)| all[at as usize] = x);
-        all
+    /// Puts it as number k of several beside each other, with one value of each for every place.
+    pub fn put(&self, all: &mut [[[f64; SIDE]; 3]], k: usize) {
+        self.0.iter().for_each(|&(at, x)| (0..3).for_each(|a| all[at as usize][a][k] = x[a]));
+    }
+
+    /// The products with several beside each other.
+    pub fn products(&self, all: &[[[f64; SIDE]; 3]]) -> [f64; SIDE] {
+        let mut sum = [0.0; SIDE];
+        for &(at, x) in &self.0 {
+            let [a, b, c] = &all[at as usize];
+            for k in 0..SIDE {
+                sum[k] += x[0] * a[k] + x[1] * b[k] + x[2] * c[k];
+            }
+        }
+        sum
     }
 
     /// Adds it, times a force, to one value for every place.
@@ -309,27 +273,7 @@ impl Half {
     }
 }
 
-/// Take a times b, turned around, from the block.
-fn take(from: &mut M3, a: &M3, b: &M3) {
-    for (from, a) in from.iter_mut().zip(a) {
-        for (from, b) in from.iter_mut().zip(b) {
-            *from -= dot(*a, *b);
-        }
-    }
-}
-
 /// The matrix, turned around, times a vector.
 fn crossed(m: &M3, v: V3) -> V3 {
     [0, 1, 2].map(|k| m[0][k] * v[0] + m[1][k] * v[1] + m[2][k] * v[2])
-}
-
-/// The way back from the lower half of a block. None where not more than `lost` is left of it in some direction.
-fn halved(m: &M3, lost: f64) -> Option<M3> {
-    let root = |left: f64| (left > lost).then(|| left.sqrt());
-    let a = root(m[0][0])?;
-    let (b, c) = (m[1][0] / a, m[2][0] / a);
-    let d = root(m[1][1] - b * b)?;
-    let e = (m[2][1] - c * b) / d;
-    let f = root(m[2][2] - c * c - e * e)?;
-    Some([[1.0 / a, 0.0, 0.0], [-b / (a * d), 1.0 / d, 0.0], [(b * e - c * d) / (a * d * f), -e / (d * f), 1.0 / f]])
 }
