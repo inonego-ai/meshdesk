@@ -35,7 +35,7 @@ meshdesk는 `.obj`나 `.blend`의 메쉬를 작업 폴더로 엽니다. 모든 �
 
 ### comb: 면 흐름 다듬기
 
-사각 면으로 된 메쉬의 점을 옮겨 선이 매끄럽게 이어지게 합니다. 점은 원본 모델의 표면 위에 머물고, 면은 늘거나 줄지 않습니다. 맨 위 그림이 `comb tidy`를 한 번 돌린 결과입니다.
+사각 면으로 된 메쉬의 점을 옮겨 선이 매끄럽게 이어지게 합니다. 점은 원본 모델의 표면 위에 머물고, 면은 늘거나 줄지 않습니다. 그래픽 카드가 있으면 그래픽 카드로, 없으면 CPU로 계산합니다. 맨 위 그림이 `comb tidy`를 한 번 돌린 결과입니다.
 
 ### mold: 이름 붙인 점으로 모양 바꾸기
 
@@ -61,7 +61,7 @@ meshdesk는 `.obj`나 `.blend`의 메쉬를 작업 폴더로 엽니다. 모든 �
 cargo install --git https://github.com/inonego-ai/meshdesk
 ```
 
-meshdesk는 Windows에서 개발하고 사용합니다. 다른 운영체제에서는 시험하지 않았습니다.
+meshdesk는 Windows에서 개발하고 사용합니다. 다른 운영체제에서는 시험하지 않았습니다. 그래픽 카드는 Vulkan으로 쓰므로 macOS에서는 모두 CPU로 계산합니다.
 
 [Blender](https://www.blender.org/download/) 5.2는 선택입니다. `.blend` 파일을 쓸 때만 필요하고, `open`과 `save`가 백그라운드로 실행합니다. 환경 변수 `MESHDESK_BLENDER`, `PATH`, Windows와 macOS의 기본 설치 폴더 순서로 찾습니다.
 
@@ -126,6 +126,7 @@ Codex에서는 폴더를 `$HOME/.agents/skills/meshdesk`로 바꾸면 됩니다.
 | `knit set`, `knit add` | 줄 수 바꾸기, 선을 따라 한 줄 넣기 |
 | `undo` | 마지막 단계 되돌리기 |
 | `save` | 새 `.obj`나 `.blend` 쓰기 |
+| `stay` | 그래픽 카드를 켜 두어 `comb tidy`가 더 빨리 시작되게 하기 |
 
 모든 옵션은 `meshdesk --help`로, 각 구역의 옵션은 `meshdesk comb --help`, `mold --help`, `knit --help`로 볼 수 있습니다.
 

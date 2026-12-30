@@ -35,7 +35,7 @@ meshdesk opens a mesh from an `.obj` or a `.blend` into a working folder. Every 
 
 ### comb: tidy the edge flow
 
-Moves the points of a quad mesh so that its lines run smoothly, and keeps them on the surface of the source. It never adds or removes a face. The picture at the top shows one `comb tidy`.
+Moves the points of a quad mesh so that its lines run smoothly, and keeps them on the surface of the source. It never adds or removes a face. It calculates on the graphics card if there is one, otherwise on the processor. The picture at the top shows one `comb tidy`.
 
 ### mold: reshape by named points
 
@@ -61,7 +61,7 @@ You need [Rust](https://rustup.rs/), a current stable version.
 cargo install --git https://github.com/inonego-ai/meshdesk
 ```
 
-meshdesk is developed and used on Windows; other systems are untested.
+meshdesk is developed and used on Windows; other systems are untested. The graphics card is used through Vulkan, so on macOS the processor does all the calculating.
 
 [Blender](https://www.blender.org/download/) 5.2 is optional. Only `.blend` files need it: `open` and `save` then run it in the background. It is found through the environment variable `MESHDESK_BLENDER`, on the `PATH`, or in its default install folder on Windows and macOS.
 
@@ -126,6 +126,7 @@ For Codex, use `$HOME/.agents/skills/meshdesk` instead.
 | `knit set`, `knit add` | give a part more or fewer rows, or add a row along a line |
 | `undo` | take the last step back |
 | `save` | write a new `.obj` or `.blend` |
+| `stay` | keep the graphics card open, so that `comb tidy` starts sooner |
 
 `meshdesk --help` lists all options, and `meshdesk comb --help`, `mold --help` and `knit --help` those of each section.
 

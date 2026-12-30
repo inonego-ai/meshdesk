@@ -5,8 +5,8 @@ evens out bends, cell sizes and the width of narrow bands, and opens faces that 
 adds or removes a face.
 
 ```
-meshdesk comb check --work <folder> [--region <name>]
-meshdesk comb tidy  --work <folder> --region <name>
+meshdesk comb check --work <folder> [--region <name>] [--top <n>]
+meshdesk comb tidy  --work <folder> --region <name> [--processor]
 ```
 
 ## What it has to be told
@@ -73,6 +73,25 @@ meshdesk save --out retopo_tidy.obj --work w
 | `--loose` | none | selections that are not held on the source; `""` clears them |
 | `--margin` | 4 | rows beyond the selection that move with it |
 | `--top` | 8 | places that `check` lists per value |
+| `--processor` | off | `tidy` leaves the graphics card out of it |
+
+## Graphics card
+
+`tidy` finds the way of the points on the graphics card where there is one, and the processor goes the rest of the way
+around what is still broken after that. Without a card, or where it does not go on, the processor does all of it, and
+so it does on a Mac, as the card is used through Vulkan. Both keep to the same limits and come to much the same, but not
+point for point. The report says which it was.
+
+To open the card takes about half a second each time, and longer the first time. That is more than a small selection
+takes to tidy. To tidy many times, keep the card open in a terminal of its own:
+
+```
+meshdesk stay
+meshdesk stay --end
+```
+
+`tidy` finds it by itself, and what comes out is the same as without. It ends by itself after 30 minutes without
+anything to do. For a single small selection `--processor` is the quickest.
 
 ## What `tidy` keeps
 
@@ -81,7 +100,7 @@ had, the upper row comes first.
 
 | Kept | How |
 |---|---|
-| Nothing runs through | no part of the mesh gets into another that it was not in before |
+| Nothing runs through | no piece of the mesh comes to run through itself, and none gets into another that it was not in before |
 | No face turns over | none looks over 90 degrees away from where the faces around it look, unless it did before |
 | Outlines | the picked rim, and a folded line right beside it, stay on a smooth curve through their points and slide along it; points far off the curve count for little |
 | Open faces | corners of faces are pushed below 150 degrees, and folds of quads below 90, but not by spoiling an outline |
@@ -96,11 +115,13 @@ had, the upper row comes first.
 - Locked points and open borders stay, and the points around them are tidied. So a locked selection is not refused as
   long as a point of its margin is free. Both halves of a mirrored mesh come out alike.
 - Where going on would break one of the first two, only the points there go less far, or stay. All others go on.
-- Parts that ran through each other from the start mostly come apart while the flow gets smoother. What is left then is
-  pulled out the shortest way.
-  While something is still broken after that, the points there are laid anew between those around them and tidied from
-  there by themselves. Where more than fifty edges run through faces, that is not done: `undo` to where the
-  mesh was still whole, and put right there what broke it.
+- What is broken from the start, where a piece runs through itself or faces are turned over or folded, is first laid
+  anew between the points around it, further around each time that does not help. It is tidied from there if no edge
+  then runs through its own piece, and from where it was if some still do. What is broken after that is laid anew and
+  tidied again. Patches that reach more than four rows in from what is whole, or that hang on too little of it, are not
+  laid anew, as nothing says what form they had. Where such a one stays broken, `undo` to where the mesh was still
+  whole, and put right there what broke it.
+- Pieces that lie in one another stay so, as that is mostly meant.
 - The result is always applied. Judge it, and use `undo`. When `tidy` refuses, nothing is kept, not even the breaks.
 
 ## Reading the report
@@ -116,13 +137,20 @@ had, the upper row comes first.
 | `faces pressed flat` | a corner of a face is over 150 degrees wide, or the face has a side or an area of nothing |
 | `faces folded` | a quad is folded over 90 degrees along the diagonal it is folded less over |
 | `faces turned over` | a face looks the other way than the faces around it |
-| `edges through a face` | parts of the mesh run through each other; only touching a rim or a point does not count |
+| `edges through their own piece` | a piece of the mesh runs through itself; only touching a rim or a point does not count |
+| `edges through another piece` | pieces that are not joined lie in one another; no fault where they were put there |
 | `shortest edge` | points squeezed together |
 | `farthest from its shape` | in cells; a large rise means that a shape was lost |
 | `overall rim shape changed by` | in cells, from curve to curve |
+| `solved on` | the graphics card that found the way, or the processor |
+| `the graphics card did not go on` | why it was given up; the processor went on without it |
+| `meshdesk stay is on, but of another build` | it was not used; end it with `meshdesk stay --end` |
+| `meshdesk stay had something else to do` | after a minute of waiting the command opened the card by itself; the result is the same |
 | `points that could not go on` | they stayed, or something there would break; look at what is in their way |
 | `ended early` | to go on takes too much memory; what was done so far is kept. Tidy smaller regions |
 | `points are more than 2 cells past where the source ends` | the source does not have that part, so it is held on the shape of the mesh |
+| `points are more than 2 cells from the source they are held on` | a few do not matter; a whole part may be missing from the source, so name it with `--loose` |
+| `the mesh does not lie on the source yet` | it is held on its own shape; put it on the source first if it shall look like it |
 | `nothing moved` | the mesh is as it was |
 | `worse:` | what got worse, with the point numbers to look at where there are any |
 
@@ -132,15 +160,15 @@ had, the upper row comes first.
 - Where the form itself is flat, as at the corners of a closed opening, some faces stay pressed flat.
 - Folds of quads are not opened where faces ran through each other from the start; which way to open them is not known.
 - A crease that folds inwards is neither counted nor opened, and one that was there before may stay. Look for it.
-- A mesh that runs through itself in a hundred places or more, as after points were set in wrong places, may take
-  ten seconds or more and hardly gets better. Correct what brought that about instead.
+- A piece that runs through itself in a hundred places or more, as after points were set in wrong places, hardly gets
+  better. Correct what brought that about instead.
 - A part squeezed to a fraction of its size takes long, and points may end up far away or faces pressed flat.
-- Parts that ran through each other from the start mostly come apart, but some may stay so, more often where the mesh
-  has triangles.
+- A piece that ran through itself from the start mostly comes apart, but some of it may stay so, more often where the
+  mesh has triangles.
 - A form that is crushed, or a wide area pushed as a whole, gets smooth but does not return to where it was.
 - A broken layout (a pole in the middle of a line, rows that do not match) is not repaired by moving points.
-- An even mesh of 10,000 points takes about a second, 50,000 about ten and 1 GB, 100,000 half a minute. It takes longer
-  where many faces are pressed flat, lie close to each other or run through each other, as with cells many times
-  longer than wide; where these are many thousands it would take too much memory, so it ends early or is
-  refused. Tidy it in parts.
+- An even mesh of 10,000 points takes about a second, one of 50,000 three, and one of 100,000 six. On the processor
+  alone it is one, six and twenty, and 50,000 points take 1.5 GB. It takes longer where many faces are pressed flat,
+  lie close to each other or run through each other, as with cells many times longer than wide. Where these are many
+  thousands it would take too much memory, so it ends early or is refused. Tidy it in parts.
 - Other objects are not seen, so check for yourself that nothing touches them.

@@ -35,6 +35,7 @@ section.
 | put the mesh on another model | `mold fit`, after `mold mark` on both - read the same first |
 | take back | `undo` |
 | finish | `save --out <new file>` |
+| tidy many times | `stay` in a terminal of its own keeps the graphics card open, so that `comb tidy` starts sooner |
 
 Commands that change the shape stand behind the name of their section, as in `comb tidy` and `knit fill`.
 
@@ -153,6 +154,9 @@ small dark blue squares. When faces changed in between, each side has its own fa
 faces at an edge, faces that look opposite ways, faces that are not quads, open borders, and on a mirrored mesh whatever
 the other half lacks). In brackets is what the mesh had when it was opened. How smoothly lines run is not looked at
 here; `comb check` does that.
+
+Edges that run through their own piece are a fault. Those through another piece, one that is not joined to it, are
+counted apart: often pieces were put into one another, as a button into cloth.
 
 `check --against source` also tells where the mesh and its source are apart:
 

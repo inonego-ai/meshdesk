@@ -322,7 +322,8 @@ Names of parts and lines become selections, for `view --region`, `lock` and `com
 | `a narrower row was not taken out`, `a wider row was not split` | after `set`: another row was used, and why |
 | `can have n cells at most`, `at least` | `set` changed nothing, as no more rows can be split or taken out. Below are the reasons |
 | `worse: faces pressed flat` | common beside sharp corners of a region; `comb` opens them |
-| `worse: faces folded`, `turned over`, `edges through a face` | look there. Often a point is off, or the cells are wider than what they shall follow |
+| `worse: faces folded`, `turned over`, `edges through their own piece` | look there. Often a point is off, or the cells are wider than what they shall follow |
+| `worse: edges through another piece` | the faces lie in a piece that is not joined to them; no fault where that is meant |
 
 ## Limits
 
@@ -339,5 +340,5 @@ Names of parts and lines become selections, for `view --region`, `lock` and `com
 - Something that is hidden in every picture cannot be marked.
 - A hem that is rolled up tighter than a cell is wide gets corners.
 - `set` has no way to end a row where you want it to end; `add` has. Rows that are taken out in tight places can leave
-  faces that run through each other; `comb` opens them.
+  faces that run through each other; `comb` mostly opens them.
 - With a source of 250,000 triangles `fill` takes about a second, with 5 million ten to fifteen, and 2.5 GB.

@@ -35,7 +35,7 @@ meshdesk 把 `.obj` 或 `.blend` 中的网格打开到一个工作文件夹。�
 
 ### comb：整理布线
 
-移动四边面网格的顶点，让线条流畅，同时让顶点留在源模型的表面上。它不会增加或删除面。最上方的图片就是运行一次 `comb tidy` 的结果。
+移动四边面网格的顶点，让线条流畅，同时让顶点留在源模型的表面上。它不会增加或删除面。有显卡时用显卡计算，没有时用 CPU 计算。最上方的图片就是运行一次 `comb tidy` 的结果。
 
 ### mold：用命名点调整形状
 
@@ -61,7 +61,7 @@ meshdesk 把 `.obj` 或 `.blend` 中的网格打开到一个工作文件夹。�
 cargo install --git https://github.com/inonego-ai/meshdesk
 ```
 
-meshdesk 在 Windows 上开发和使用，尚未在其他系统上测试。
+meshdesk 在 Windows 上开发和使用，尚未在其他系统上测试。显卡通过 Vulkan 使用，因此在 macOS 上全部由 CPU 计算。
 
 [Blender](https://www.blender.org/download/) 5.2 是可选的。只有使用 `.blend` 文件时才需要，由 `open` 和 `save` 在后台运行。程序依次通过环境变量 `MESHDESK_BLENDER`、`PATH`，以及 Windows 和 macOS 的默认安装文件夹查找它。
 
@@ -126,6 +126,7 @@ cargo build --release
 | `knit set`、`knit add` | 改变行数，沿一条线增加一行 |
 | `undo` | 撤销上一步 |
 | `save` | 写出新的 `.obj` 或 `.blend` |
+| `stay` | 让显卡保持打开，使 `comb tidy` 更快开始 |
 
 `meshdesk --help` 列出所有选项，`meshdesk comb --help`、`mold --help` 和 `knit --help` 列出各部分的选项。
 

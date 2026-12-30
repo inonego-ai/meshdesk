@@ -35,7 +35,7 @@ meshdesk は `.obj` や `.blend` のメッシュを作業フォルダーに開�
 
 ### comb: エッジフローを整える
 
-四角形メッシュの頂点を動かし、線が滑らかに流れるようにします。頂点は元のモデルの表面に留まり、面が増えたり減ったりすることはありません。一番上の画像は `comb tidy` を一度実行した結果です。
+四角形メッシュの頂点を動かし、線が滑らかに流れるようにします。頂点は元のモデルの表面に留まり、面が増えたり減ったりすることはありません。計算はグラフィックカードがあればそこで、なければ CPU で行います。一番上の画像は `comb tidy` を一度実行した結果です。
 
 ### mold: 名前を付けた点で形を変える
 
@@ -61,7 +61,7 @@ meshdesk は `.obj` や `.blend` のメッシュを作業フォルダーに開�
 cargo install --git https://github.com/inonego-ai/meshdesk
 ```
 
-meshdesk は Windows で開発し、使用しています。ほかの OS では動作を確認していません。
+meshdesk は Windows で開発し、使用しています。ほかの OS では動作を確認していません。グラフィックカードは Vulkan 経由で使うため、macOS ではすべて CPU で計算します。
 
 [Blender](https://www.blender.org/download/) 5.2 は任意です。`.blend` ファイルを使うときだけ必要で、`open` と `save` がバックグラウンドで起動します。環境変数 `MESHDESK_BLENDER`、`PATH`、Windows と macOS の既定のインストール先の順に探します。
 
@@ -126,6 +126,7 @@ Codex の場合は、フォルダーを `$HOME/.agents/skills/meshdesk` に置�
 | `knit set`、`knit add` | 列の数を変える、線に沿って一列加える |
 | `undo` | 直前の手順を元に戻す |
 | `save` | 新しい `.obj` または `.blend` を書き出す |
+| `stay` | グラフィックカードを開いたままにし、`comb tidy` の開始を早くする |
 
 すべてのオプションは `meshdesk --help` で、各セクションのオプションは `meshdesk comb --help`、`mold --help`、`knit --help` で確認できます。
 
