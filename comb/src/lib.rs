@@ -16,20 +16,22 @@ use meshdesk_core::mesh::steps;
 use meshdesk_core::session::{Marks, Region, Session};
 use meshdesk_core::vec3::*;
 use meshdesk_solve::aim::Reached;
+use meshdesk_solve::card::trouble;
 use report::{KINDS, LEGEND, Report};
 
 /// The name of the section, and of what it keeps in the folder.
 const NAME: &str = "comb";
 
 const USAGE: &str = "usage: meshdesk comb check --work <folder> [--region <name>] [--top <n>]
-       meshdesk comb tidy  --work <folder> --region <name>
+       meshdesk comb tidy  --work <folder> --region <name> [--processor]
 
-  --work    working folder made by meshdesk open
-  --region  a selection made with meshdesk select; check looks at the whole mesh without one
-  --breaks  points where lines may turn, such as corners: 12,34 (remembered per region)
-  --loose   selections that are not from the source model, so not held on it: a,b (remembered; '' for none)
-  --margin  rows beyond the selection that move with it (4)
-  --top     places listed per value (8)";
+  --work       working folder made by meshdesk open
+  --region     a selection made with meshdesk select; check looks at the whole mesh without one
+  --breaks     points where lines may turn, such as corners: 12,34 (remembered per region)
+  --loose      selections that are not from the source model, so not held on it: a,b (remembered; '' for none)
+  --margin     rows beyond the selection that move with it (4)
+  --top        places listed per value (8)
+  --processor  leave the graphics card out of it";
 
 pub const SECTION: Section =
     Section { name: NAME, about: "tidy the edge flow of a quad mesh", usage: USAGE, commands: COMMANDS, marks: None };
@@ -46,7 +48,7 @@ const COMMANDS: &[Command] = &[
         name: "tidy",
         words: &[],
         options: &[WORK, ("--region", ""), ("--breaks", ""), ("--loose", ""), ("--margin", "4")],
-        switches: &[],
+        switches: &["--processor"],
         run: tidy,
     },
 ];
@@ -143,7 +145,7 @@ fn tidy(args: &Args) -> Result<Vec<String>, String> {
     let mut edit = Session::edit(args.need("--work")?)?;
     let name = args.need("--region")?;
     keep(&mut edit, args)?;
-    let Solved { co, mut said, marks } = solved(&area(&edit, args)?)?;
+    let Solved { co, mut said, marks } = solved(&area(&edit, args)?, !args.has("--processor"))?;
     let moved = co != edit.co;
     edit.change(co)?;
     let [opened, now] = marks;
@@ -170,8 +172,8 @@ struct Solved {
     marks: [Marks; 2],
 }
 
-/// The new points of an area and what changed.
-fn solved(area: &Area) -> Result<Solved, String> {
+/// The new points of an area and what changed. With `card` the graphics card finds them, where there is one.
+fn solved(area: &Area, card: bool) -> Result<Solved, String> {
     let mut said = Vec::new();
     let session = area.session;
     let free = area.free();
@@ -183,7 +185,7 @@ fn solved(area: &Area) -> Result<Solved, String> {
         };
         return Err(format!("no point in this region is free to move: {why}"));
     }
-    let Reached { co, stuck, short } = solve::tidy(area, &free)
+    let Reached { co, stuck, short, card } = solve::tidy(area, &free, card)
         .map_err(|why| format!("{why}. Nothing was changed; tidy a smaller region"))?;
 
     let (old, new) = (Report::new(area, &session.co), Report::new(area, &co));
@@ -192,6 +194,10 @@ fn solved(area: &Area) -> Result<Solved, String> {
     let mean = moved.iter().fold(0.0, |sum, cells| sum + cells) / moved.len().max(1) as f64;
     let most = moved.iter().copied().fold(0.0, f64::max);
     said.push(format!("moved {} points: mean {mean:.2}, max {most:.2} cells", moved.len()));
+    said.push(format!("solved on: {}", card.unwrap_or("the processor")));
+    if let Some(why) = trouble() {
+        said.push(format!("the graphics card did not go on: {why}"));
+    }
     if !stuck.is_empty() {
         let listed = &stuck[..stuck.len().min(12)];
         said.push(format!("points that could not go on, or something there would break: {} {listed:?}", stuck.len()));

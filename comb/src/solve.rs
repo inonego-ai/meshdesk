@@ -125,7 +125,9 @@ fn flow(area: &Area, co: &[V3], free: &[usize]) -> Aim {
 /// deeper. So what is broken is first laid anew between the points around it, further around each time that does not
 /// help, and all go on from there. What does not come apart altogether so was made like that, and starts from where it
 /// is. What is broken then is laid anew the same way.
-pub fn tidy(area: &Area, free: &[usize]) -> Result<Reached, String> {
+///
+/// With `card` the graphics card finds the way, where there is one.
+pub fn tidy(area: &Area, free: &[usize], card: bool) -> Result<Reached, String> {
     let opened = &area.session.co;
     let (mut start, mut there, mut rings) = (opened.clone(), Broken::new(area, opened)?, 0);
     while there.count != [0; 3] && rings < RINGS {
@@ -137,7 +139,7 @@ pub fn tidy(area: &Area, free: &[usize]) -> Result<Reached, String> {
             rings += 1;
         }
     }
-    let mut best = once(area, if there.count[0] == 0 { &start } else { opened }, free)?;
+    let mut best = once(area, if there.count[0] == 0 { &start } else { opened }, free, card)?;
     let mut left = Broken::new(area, &best.co)?;
     let mut rings = 0;
     while left.count != [0; 3] && !best.short && rings < RINGS {
@@ -147,7 +149,7 @@ pub fn tidy(area: &Area, free: &[usize]) -> Result<Reached, String> {
         if !Broken::new(area, &start)?.less(&left) {
             continue;
         }
-        let next = once(area, &start, free)?;
+        let next = once(area, &start, free, card)?;
         let now = Broken::new(area, &next.co)?;
         if now.less(&left) {
             (best, left, rings) = (next, now, 0);
@@ -242,7 +244,7 @@ fn laid(area: &Area, co: &[V3], free: &[usize], these: &[bool], rings: usize) ->
 }
 
 /// Where the free points come to from the places `opened`.
-fn once(area: &Area, opened: &[V3], free: &[usize]) -> Result<Reached, String> {
+fn once(area: &Area, opened: &[V3], free: &[usize], card: bool) -> Result<Reached, String> {
     let (session, size, moving) = (area.session, &area.size, &area.moving);
-    Within { session, size, moving, opened, shapes: true, turns: TURNS }.reach(&flow(area, opened, free))
+    Within { session, size, moving, opened, shapes: true, turns: TURNS, card }.reach(&flow(area, opened, free))
 }

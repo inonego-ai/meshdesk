@@ -10,10 +10,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::balance::Balance;
+use crate::card::{self, Round, Way};
 use crate::factor::{Factor, Order};
 use crate::limits::{GAP, LESS, Limit, NEAR, Name, PUSH, Tangle, corners, folds, gaps, met, turns};
+use crate::problem::written;
 use crate::system::System;
-use meshdesk_core::faces::{Among, OVER, Parts, Through};
+use meshdesk_core::faces::{Among, OVER, Parts, Through, flat, folded, itself};
 use meshdesk_core::matrix::{M3, part, scaled, times};
 use meshdesk_core::mesh::{Edge, steps};
 use meshdesk_core::session::Session;
@@ -31,7 +33,9 @@ const GAIN: f64 = 3e-4;
 /// Degrees: how much further than allowed a face may turn, for what the numbers are off by.
 const SLACK: f64 = 1e-6;
 /// How often the way of points that would break something is halved before they stay where they are.
-const PARTS: usize = 3;
+pub const PARTS: usize = 3;
+/// How many rows around what the card leaves broken go on with it.
+const RINGS: usize = 2;
 /// How often the way to an aim is halved where all of it would make something worse.
 const HALVES: i32 = 10;
 
@@ -45,6 +49,7 @@ fn on_line(line: &[V3], closed: bool, point: V3) -> (V3, V3) {
 }
 
 /// A line that points slide along.
+#[derive(Clone)]
 pub struct Rail {
     pub line: Vec<V3>,
     pub closed: bool,
@@ -56,17 +61,23 @@ pub type OnRails = Vec<Option<(usize, f64)>>;
 /// What the points shall come to: all that stays the same from turn to turn.
 pub struct Aim {
     /// How much a cell off its place counts for a point, against which limits push.
-    hold: f64,
-    system: System,
+    pub(crate) hold: f64,
+    pub(crate) system: System,
     order: Order,
-    rails: Vec<Rail>,
-    on: OnRails,
+    pub(crate) rails: Vec<Rail>,
+    pub(crate) on: OnRails,
 }
 
 impl Aim {
     pub fn new(system: System, hold: f64, rails: Vec<Rail>, on: OnRails) -> Aim {
         let order = system.order();
         Aim { hold, system, order, rails, on }
+    }
+
+    /// The same where the rows have gone the ways `x`, and only those that `go` can go on from there.
+    fn onward(&self, x: &[V3], go: &[bool]) -> Aim {
+        let on = self.on.iter().zip(go).filter(|(_, go)| **go).map(|(&on, _)| on).collect();
+        Aim::new(self.system.onward(x, go), self.hold, self.rails.clone(), on)
     }
 
     /// How far the places are from what they shall be and from the limits that may give way, together; less is better.
@@ -192,16 +203,18 @@ struct State {
     x: Vec<V3>,
     co: Vec<V3>,
     through: Through,
+    /// How much of it a piece of the mesh does to itself.
+    own: usize,
     /// The limits that may give way: corners and folds.
     soft: Vec<Limit>,
     cost: f64,
 }
 
 impl State {
-    /// Whether this is nearer to the aim than another: with less that runs through each other, whatever that costs
+    /// Whether this is nearer to the aim than another: with less that runs through its own piece, whatever that costs
     /// the rest, or for less.
     fn better(&self, than: &State) -> bool {
-        self.through.len() < than.through.len() || self.cost < than.cost
+        self.own < than.own || self.own == than.own && self.cost < than.cost
     }
 }
 
@@ -212,6 +225,8 @@ pub struct Reached {
     pub stuck: Vec<usize>,
     /// Whether it ended early, as another turn would have taken too much memory.
     pub short: bool,
+    /// What the graphics card is called that found the way, if one did.
+    pub card: Option<&'static str>,
 }
 
 /// What the points are kept within on their way.
@@ -226,6 +241,8 @@ pub struct Within<'a> {
     pub shapes: bool,
     /// How often the limits are looked at anew at most.
     pub turns: usize,
+    /// Whether the graphics card finds the way, where there is one.
+    pub card: bool,
 }
 
 impl Within<'_> {
@@ -249,8 +266,7 @@ impl Within<'_> {
         let ours: Vec<bool> = (0..mesh.count).map(|v| moving[v] && !image(v)).collect();
         let half = Parts::new(mesh, &ours);
 
-        let through = parts.through(opened)?;
-        let tangled = Tangle::new(&parts, &through);
+        let tangled = Tangle::new(&parts, &parts.through(opened)?);
         let state = |x: Vec<V3>, co: Vec<V3>, through: Through| {
             let mut soft = Vec::new();
             if self.shapes {
@@ -258,24 +274,39 @@ impl Within<'_> {
                 soft.extend(folds(mesh, &co, opened, size, moving, &tangled));
             }
             let cost = to.cost(&x, &co, &soft);
-            State { x, co, through, soft, cost }
+            let own = itself(mesh, &through).len();
+            State { x, co, through, own, soft, cost }
         };
         let places = |x: &[V3]| session.mirrored(to.system.places(x));
         let x = vec![ZERO; to.system.points.len()];
         let co = to.system.places(&x);
+        let through = parts.through(&co)?;
         let mut now = state(x, co, through);
-        // Where the least runs through each other: how much, and the places.
-        let mut best = (now.through.len(), now.co.clone());
+        // What runs through each other may shift while it comes apart, but not spread, nor a piece run through itself
+        // more. How much pieces run through others where they do anyway goes up and down as they shift.
+        let fine = |now: &State, tangle: &Tangle, through: &Through| {
+            tangle.spans(mesh, through) && itself(mesh, through).len() <= now.own
+        };
+        // As far towards an aim as nothing gets worse.
+        let step = |now: &State, aim: &[V3], tangle: &Tangle| -> Result<Option<State>, String> {
+            let step = |halved: i32| -> Result<Option<State>, String> {
+                let share = 0.5f64.powi(halved);
+                let x: Vec<V3> = now.x.iter().zip(aim).map(|(&a, &b)| add(a, scale(sub(b, a), share))).collect();
+                let co = places(&x);
+                let through = parts.through(&co)?;
+                if !fine(now, tangle, &through) || !over(&co).is_empty() {
+                    return Ok(None);
+                }
+                Ok(Some(state(x, co, through)).filter(|next| next.better(now)))
+            };
+            (0..HALVES).map(step).find_map(Result::transpose).transpose()
+        };
         let mut forces = BTreeMap::new();
         // How often the way of each row was halved in a turn.
         let mut halved = vec![0; now.x.len()];
         // One turn. None where it leads nowhere, and an error where it takes too much memory.
         let mut go_on = |now: &mut State, near: f64| -> Result<Option<State>, String> {
-            // A tangle may shift while it comes apart, but not grow or spread.
             let tangle = Tangle::new(&parts, &now.through);
-            let within =
-                |&((a, b), f): &(Edge, usize)| tangle.holds(&[&[a, b], mesh.faces[f].as_slice()].concat());
-            let fine = |through: &Through| through.len() <= now.through.len() && through.iter().all(within);
             let mut limits = std::mem::take(&mut now.soft);
             gaps(&mut limits, &half, &now.co, opened, size, &tangle, near)?;
             // How far each face may turn in this turn.
@@ -293,7 +324,7 @@ impl Within<'_> {
             loop {
                 let co = places(&aim);
                 let (ahead, over) = (parts.through(&co)?, over(&co));
-                if fine(&ahead) && over.is_empty() {
+                if fine(now, &tangle, &ahead) && over.is_empty() {
                     break;
                 }
                 let fresh: Vec<(Edge, usize)> = ahead.difference(&now.through).copied().collect();
@@ -335,25 +366,29 @@ impl Within<'_> {
                 aim = turn.within(&limits, &mut forces)?;
             }
 
-            // As far towards the aim as nothing gets worse.
-            let step = |halved: i32| -> Result<Option<State>, String> {
-                let share = 0.5f64.powi(halved);
-                let x: Vec<V3> = now.x.iter().zip(&aim).map(|(&a, &b)| add(a, scale(sub(b, a), share))).collect();
-                let co = places(&x);
-                let through = parts.through(&co)?;
-                if !fine(&through) || !over(&co).is_empty() {
-                    return Ok(None);
-                }
-                Ok(Some(state(x, co, through)).filter(|next| next.better(now)))
-            };
-            (0..HALVES).map(step).find_map(Result::transpose).transpose()
+            step(now, &aim, &tangle)
         };
         let (mut turned, mut short) = (false, false);
         let start = now.cost;
         let mut near = NEAR;
+        // A round of the card counts as a turn. Its numbers are small, so what it breaks is seen here.
+        let problem = self.card.then(|| written(self, to, &parts, (&among, &most), &tangled)).flatten();
+        let mut card = problem.and_then(Way::new);
+        let mut stays = vec![false; mesh.count];
         for _ in 0..self.turns {
             let missed = to.missed(&now.co, &now.soft);
-            let next = match go_on(&mut now, near) {
+            let next = match card.as_mut().and_then(|card| card.round(now.own)) {
+                Some(Round { ways, stuck }) => {
+                    stays = stuck;
+                    step(&now, &ways, &tangled)
+                }
+                // Without a card, or where it does not go on, the processor does from where the points are.
+                None => {
+                    card = None;
+                    go_on(&mut now, near)
+                }
+            };
+            let next = match next {
                 // What it came to so far is worth more than nothing.
                 Err(_) if turned => {
                     short = true;
@@ -361,16 +396,14 @@ impl Within<'_> {
                 }
                 next => next?,
             };
-            let Some(next) = next else {
-                break;
-            };
-            if next.through.len() <= best.0 {
-                best = (next.through.len(), next.co.clone());
+            let Some(next) = next else { break };
+            if let Some(card) = &mut card {
+                card.go_from(&next.x);
             }
             let cells = |i: usize| distance(next.x[i], now.x[i]) / size[to.system.points[i]];
             let moved = (0..now.x.len()).map(cells).fold(0.0, f64::max);
             // What came apart is worth another turn, whatever it cost.
-            let gained = if next.through.len() < now.through.len() { f64::MAX } else { now.cost - next.cost };
+            let gained = if next.own < now.own { f64::MAX } else { now.cost - next.cost };
             // Where it went past limits, as they turn on the way, the next one makes that good.
             let past = to.missed(&next.co, &next.soft) > missed;
             now = next;
@@ -381,7 +414,36 @@ impl Within<'_> {
                 break;
             }
         }
+        if card.is_some() {
+            return Ok(self.finished(to, now, stays, short));
+        }
         let stuck = |&v: &usize| to.system.seat[v].is_some_and(|seat| halved[seat.row] == PARTS);
-        Ok(Reached { stuck: (0..mesh.count).filter(stuck).collect(), co: best.1, short })
+        Ok(Reached { stuck: (0..mesh.count).filter(stuck).collect(), co: now.co, short, card: None })
+    }
+
+    /// Where the points come to from where the card left them, with those that stay there marked. It goes everywhere at
+    /// once, but only bit by bit to where the limits are kept. Around what is broken yet the processor goes the rest of
+    /// the way, with all around that as it is.
+    fn finished(&self, to: &Aim, left: State, stays: Vec<bool>, short: bool) -> Reached {
+        let mesh = &self.session.mesh;
+        let mut near = stays;
+        if self.shapes {
+            flat(mesh, &left.co, self.moving).iter().for_each(|corner| near[corner.at] = true);
+            folded(mesh, &left.co, self.moving).iter().flat_map(|fold| fold.quad).for_each(|v| near[v] = true);
+        }
+        let near = (0..RINGS).fold(near, |near, _| mesh.spread(&near));
+        let mut go = vec![false; left.x.len()];
+        let seats = to.system.seat.iter().zip(&near).filter(|(_, near)| **near);
+        seats.filter_map(|(seat, _)| seat.as_ref()).for_each(|seat| go[seat.row] = true);
+        let card = card::name();
+        if go.contains(&true) {
+            let aim = to.onward(&left.x, &go);
+            let moving: Vec<bool> = aim.system.seat.iter().map(Option::is_some).collect();
+            // Where that takes too much memory, what the card came to is worth more than nothing.
+            if let Ok(rest) = (Within { moving: &moving, card: false, ..*self }).reach(&aim) {
+                return Reached { short: short || rest.short, card, ..rest };
+            }
+        }
+        Reached { co: left.co, stuck: Vec::new(), short, card }
     }
 }

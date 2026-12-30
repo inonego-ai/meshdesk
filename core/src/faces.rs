@@ -32,8 +32,7 @@ impl Faults {
     pub fn new(mesh: &Mesh, co: &[V3], these: &[bool]) -> Faults {
         let mut flat = flat(mesh, co, these);
         flat.sort_by(|a, b| b.angle.total_cmp(&a.angle));
-        let folds = quads(mesh, these).map(|(_, quad)| Fold::of(co, quad));
-        let mut folded: Vec<Fold> = folds.filter(|fold| fold.degrees() > BENT).collect();
+        let mut folded = folded(mesh, co, these);
         folded.sort_by(|a, b| b.degrees().total_cmp(&a.degrees()));
         let over = Among::all(mesh, these).into_iter().filter(|among| among.away(mesh, co) > OVER);
         let over = over.map(|among| mesh.faces[among.face].clone()).collect();
@@ -190,6 +189,11 @@ fn angle(co: &[V3], face: &[usize], i: usize, normal: V3) -> f64 {
     let turned = cross(ahead, back);
     let own = norm(turned).atan2(dot(ahead, back)).to_degrees();
     if dot(normal, turned) < -0.5 * norm(turned) { 360.0 - own } else { own }
+}
+
+/// The quads with a point among `these` that are folded.
+pub fn folded(mesh: &Mesh, co: &[V3], these: &[bool]) -> Vec<Fold> {
+    quads(mesh, these).map(|(_, quad)| Fold::of(co, quad)).filter(|fold| fold.degrees() > BENT).collect()
 }
 
 /// The widest corner of every quad that has a point among `these` and a corner pressed flat. One without an area, or

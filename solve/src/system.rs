@@ -29,7 +29,7 @@ pub struct System {
     /// The directions in which each row can go: all, or those in the mirror plane.
     pub open: Vec<M3>,
     /// For each row: (column, block).
-    blocks: Vec<Vec<(usize, M3)>>,
+    pub(crate) blocks: Vec<Vec<(usize, M3)>>,
     pub right: Vec<V3>,
     /// What it costs where all points stay.
     level: f64,
@@ -73,6 +73,26 @@ impl System {
         }
         let n = points.len();
         System { from, seat, points, paired, open, blocks: vec![Vec::new(); n], right: vec![ZERO; n], level: 0.0 }
+    }
+
+    /// The same sums where the rows have gone the ways `x`, and only those that `go` can go on from there.
+    pub fn onward(&self, x: &[V3], go: &[bool]) -> System {
+        let kept: Vec<usize> = (0..x.len()).filter(|&i| go[i]).collect();
+        let mut row = vec![None; x.len()];
+        kept.iter().enumerate().for_each(|(new, &old)| row[old] = Some(new));
+        let seat = |seat: &Option<Seat>| seat.and_then(|seat| Some(Seat { row: row[seat.row]?, ..seat }));
+        let block = |&(j, block): &(usize, M3)| Some((row[j]?, block));
+        let done = self.apply(x);
+        System {
+            from: self.places(x),
+            seat: self.seat.iter().map(seat).collect(),
+            points: kept.iter().map(|&i| self.points[i]).collect(),
+            paired: kept.iter().map(|&i| self.paired[i]).collect(),
+            open: kept.iter().map(|&i| self.open[i]).collect(),
+            blocks: kept.iter().map(|&i| self.blocks[i].iter().filter_map(block).collect()).collect(),
+            right: kept.iter().map(|&i| times(&self.open[i], sub(self.right[i], done[i]))).collect(),
+            level: self.cost(x),
+        }
     }
 
     /// What the sum of the points times their coefficients comes to when the free ones stay and each other one goes

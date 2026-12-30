@@ -11,9 +11,9 @@ use meshdesk_core::shared::shared;
 use meshdesk_core::vec3::*;
 
 /// Degrees: the widest a corner of a face may be, a little inside what counts as pressed flat.
-const WIDE: f64 = FLAT - 1.0;
+pub const WIDE: f64 = FLAT - 1.0;
 /// Degrees: the furthest a quad may be folded, a little inside what counts as folded.
-const FOLDED: f64 = BENT - 1.0;
+pub const FOLDED: f64 = BENT - 1.0;
 /// Degrees: how much less than it may a face looks away from those around it, where it is not further away already.
 pub const LESS: f64 = 1.0;
 /// Cells: how far a point may be pushed off its place at most to open a corner or a fold. Where the form itself is flat
@@ -71,8 +71,7 @@ pub fn corners(mesh: &Mesh, co: &[V3], opened: &[V3], size: &[f64], these: &[boo
             let angle = if angle < -std::f64::consts::FRAC_PI_2 { angle + std::f64::consts::TAU } else { angle };
             let cell = size[at];
             // How the angle changes with each point: over both its sides, and over the way the face looks.
-            let sides = [after, before].map(|v| distance(opened[v], opened[at]));
-            let arc = (sides[0] * sides[1] / (sides[0] + sides[1]).max(1e-12 * cell)).clamp(1e-3 * cell, cell / 2.0);
+            let arc = corner_arc(opened, [at, after, before], cell);
             let by = arc / (sine * sine + cosine * cosine).max(1e-18 * cell.powi(4));
             let side = |over: V3, other: V3| scale(sub(scale(over, cosine), scale(other, sine)), by);
             let (to_after, to_before) = (side(cross(back, normal), back), side(cross(normal, ahead), ahead));
@@ -102,6 +101,23 @@ pub fn corners(mesh: &Mesh, co: &[V3], opened: &[V3], size: &[f64], these: &[boo
     out
 }
 
+/// How long the arc is that a corner of a quad goes as it opens: short where its sides were short when the mesh was
+/// opened.
+pub fn corner_arc(opened: &[V3], [at, after, before]: [usize; 3], cell: f64) -> f64 {
+    let sides = [after, before].map(|v| distance(opened[v], opened[at]));
+    (sides[0] * sides[1] / (sides[0] + sides[1]).max(1e-12 * cell)).clamp(1e-3 * cell, cell / 2.0)
+}
+
+/// How long the arc is that the halves of a quad go as it folds: short where they were narrow when the mesh was opened.
+pub fn fold_arc(opened: &[V3], [p, q, r, s]: [usize; 4], cell: f64) -> f64 {
+    let narrow = [[p, q, r, s], [q, r, s, p]].map(|quad| {
+        let Fold { along, halves, .. } = Fold::over(opened, quad);
+        let [one, two] = halves.map(|half| norm(half) / norm(along).max(1e-9 * cell));
+        one * two / (one + two).max(1e-12 * cell)
+    });
+    narrow.into_iter().fold(cell / 2.0, f64::min).max(1e-3 * cell)
+}
+
 /// A limit for every quad with a point among `these`: how far it is from being folded, as the arc its halves go.
 /// Halves that were narrow when the mesh was opened make a short arc. In a `tangle` it is not known which way a quad
 /// would open.
@@ -115,13 +131,7 @@ pub fn folds(
 ) -> Vec<Limit> {
     let limit = |(f, quad): (usize, [usize; 4])| {
         let cell = quad.iter().map(|&v| size[v]).fold(f64::MAX, f64::min);
-        let [p, q, r, s] = quad;
-        let narrow = [[p, q, r, s], [q, r, s, p]].map(|quad| {
-            let Fold { along, halves, .. } = Fold::over(opened, quad);
-            let [one, two] = halves.map(|half| norm(half) / norm(along).max(1e-9 * cell));
-            one * two / (one + two).max(1e-12 * cell)
-        });
-        let arc = narrow.into_iter().fold(cell / 2.0, f64::min).max(1e-3 * cell);
+        let arc = fold_arc(opened, quad, cell);
         let Fold { quad: [a, b, c, d], along, halves, angle } = Fold::of(co, quad);
         // How the fold opens with each point: with the corners off the diagonal, and with its ends by their share.
         let long = norm(along).max(1e-9 * cell);
@@ -262,8 +272,8 @@ fn gap(
 pub struct Tangle<'a> {
     piece: &'a [usize],
     /// Where a piece runs through itself, and where through others.
-    own: Vec<bool>,
-    others: Vec<bool>,
+    pub own: Vec<bool>,
+    pub others: Vec<bool>,
 }
 
 impl Tangle<'_> {
@@ -273,11 +283,27 @@ impl Tangle<'_> {
         Tangle { piece: &parts.mesh.piece, own: parts.around(&own), others: parts.around(&others) }
     }
 
+    /// Whether all that runs through each other is still in it.
+    pub fn spans(&self, mesh: &Mesh, through: &Through) -> bool {
+        through.iter().all(|((a, b), f)| self.holds(&[&[*a, *b], mesh.faces[*f].as_slice()].concat()))
+    }
+
     /// Whether these points of two parts are in it.
     pub fn holds(&self, points: &[usize]) -> bool {
         let one = points.iter().all(|&v| self.piece[v] == self.piece[points[0]]);
         points.iter().all(|&v| if one { self.own[v] } else { self.others[v] })
     }
+}
+
+/// How far from each point others are looked for: `near` of its cells, though never more than two rows. Where cells are
+/// long and thin, many rows of the same surface would be other parts too.
+pub fn reaches(parts: &Parts, opened: &[V3], size: &[f64], near: f64) -> Vec<f64> {
+    let mut reach = vec![0.0; size.len()];
+    for &v in &parts.points {
+        let next = parts.mesh.neighbors[v].iter().map(|&w| distance(opened[v], opened[w]));
+        reach[v] = (near * size[v]).min(2.0 * next.fold(f64::MAX, f64::min));
+    }
+    reach
 }
 
 /// An error where there are more limits than there is room for.
@@ -322,8 +348,7 @@ pub fn met(
 
 /// Adds a limit for every two parts of the mesh that are near each other and share no point: a point and a triangle, or
 /// two edges, unless both are in the `tangle`. `opened` is how the mesh was before, and `near` how many of their own
-/// cells apart they are at most, though never more than two rows: where cells are long and thin, many rows of the same
-/// surface would be other parts too.
+/// cells apart they are at most.
 pub fn gaps(
     out: &mut Vec<Limit>,
     parts: &Parts,
@@ -334,11 +359,7 @@ pub fn gaps(
     near: f64,
 ) -> Result<(), String> {
     let Parts { mesh, these, faces, points, edges } = parts;
-    let mut reach = vec![0.0; mesh.count];
-    for &v in points {
-        let next = mesh.neighbors[v].iter().map(|&w| distance(opened[v], opened[w])).fold(f64::MAX, f64::min);
-        reach[v] = (near * size[v]).min(2.0 * next);
-    }
+    let reach = reaches(parts, opened, size, near);
     // Counted while they are found, as long and thin cells can have far more of them than there is room for.
     let count = AtomicUsize::new(out.len());
     let limit = |name: Name, shares: &dyn Fn(&[V3]) -> Shares| {

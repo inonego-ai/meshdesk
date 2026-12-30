@@ -3,8 +3,10 @@
 
 pub mod aim;
 mod balance;
+pub mod card;
 mod factor;
 mod groups;
 pub mod limits;
+mod problem;
 pub mod system;
 pub mod way;

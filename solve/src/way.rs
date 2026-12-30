@@ -87,7 +87,7 @@ pub fn toward(session: &Session, to: &[V3], moving: &[bool]) -> Went {
         }
         // Only at the end do they have to be as near as they get.
         let turns = if stride < strides { 1 } else { TURNS };
-        let within = Within { session, size: &size, moving, opened: start, shapes: false, turns };
+        let within = Within { session, size: &size, moving, opened: start, shapes: false, turns, card: false };
         let on = vec![None; system.points.len()];
         let reached = match within.reach(&Aim::new(system, 1.0, Vec::new(), on)) {
             Ok(reached) => reached,
