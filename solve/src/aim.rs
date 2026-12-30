@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::balance::Balance;
 use crate::factor::{Factor, Order};
-use crate::limits::{GAP, LESS, Limit, NEAR, Name, PUSH, corners, folds, gaps, met, turns};
+use crate::limits::{GAP, LESS, Limit, NEAR, Name, PUSH, Tangle, corners, folds, gaps, met, turns};
 use crate::system::System;
 use meshdesk_core::faces::{Among, OVER, Parts, Through};
 use meshdesk_core::matrix::{M3, part, scaled, times};
@@ -250,7 +250,7 @@ impl Within<'_> {
         let half = Parts::new(mesh, &ours);
 
         let through = parts.through(opened)?;
-        let tangled = parts.around(&through);
+        let tangled = Tangle::new(&parts, &through);
         let state = |x: Vec<V3>, co: Vec<V3>, through: Through| {
             let mut soft = Vec::new();
             if self.shapes {
@@ -272,9 +272,9 @@ impl Within<'_> {
         // One turn. None where it leads nowhere, and an error where it takes too much memory.
         let mut go_on = |now: &mut State, near: f64| -> Result<Option<State>, String> {
             // A tangle may shift while it comes apart, but not grow or spread.
-            let tangle = parts.around(&now.through);
+            let tangle = Tangle::new(&parts, &now.through);
             let within =
-                |&((a, b), f): &(Edge, usize)| mesh.faces[f].iter().chain([&a, &b]).all(|&v| tangle[v]);
+                |&((a, b), f): &(Edge, usize)| tangle.holds(&[&[a, b], mesh.faces[f].as_slice()].concat());
             let fine = |through: &Through| through.len() <= now.through.len() && through.iter().all(within);
             let mut limits = std::mem::take(&mut now.soft);
             gaps(&mut limits, &half, &now.co, opened, size, &tangle, near)?;

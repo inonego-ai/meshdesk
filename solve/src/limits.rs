@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 use meshdesk_core::boxes::{Boxes, span};
-use meshdesk_core::faces::{Among, BENT, FLAT, Fold, Parts, halves, quads};
+use meshdesk_core::faces::{Among, BENT, FLAT, Fold, Parts, Through, halves, itself, quads};
 use meshdesk_core::mesh::{Edge, Mesh, face_area, key};
 use meshdesk_core::shared::shared;
 use meshdesk_core::vec3::*;
@@ -103,15 +103,15 @@ pub fn corners(mesh: &Mesh, co: &[V3], opened: &[V3], size: &[f64], these: &[boo
 }
 
 /// A limit for every quad with a point among `these`: how far it is from being folded, as the arc its halves go.
-/// Halves that were narrow when the mesh was opened make a short arc. In a `tangle`, where faces run through each
-/// other, it is not known which way a quad would open.
+/// Halves that were narrow when the mesh was opened make a short arc. In a `tangle` it is not known which way a quad
+/// would open.
 pub fn folds(
     mesh: &Mesh,
     co: &[V3],
     opened: &[V3],
     size: &[f64],
     these: &[bool],
-    tangle: &[bool],
+    tangle: &Tangle,
 ) -> Vec<Limit> {
     let limit = |(f, quad): (usize, [usize; 4])| {
         let cell = quad.iter().map(|&v| size[v]).fold(f64::MAX, f64::min);
@@ -135,7 +135,7 @@ pub fn folds(
         let least = now + (angle.abs() - FOLDED.to_radians()) * arc;
         Limit { name: (4, [f, 0, 0, 0]), points, least, most: Some(PUSH), cell }
     };
-    quads(mesh, these).filter(|(_, quad)| !quad.iter().all(|&v| tangle[v])).map(limit).collect()
+    quads(mesh, these).filter(|(_, quad)| !tangle.holds(quad)).map(limit).collect()
 }
 
 /// A limit for every face among others: how far it is from turning over, as the arc its corners go. `most` is how many
@@ -256,6 +256,30 @@ fn gap(
     Some(Limit { name, points, least: (GAP * cell).min(before / 2.0).min(far), most: None, cell })
 }
 
+/// The points of parts that run through each other already, and those right beside them. Such parts are on no side
+/// worth keeping, and may shift while they come apart. Where a piece of the mesh runs through another one, that is no
+/// reason for either to run through itself.
+pub struct Tangle<'a> {
+    piece: &'a [usize],
+    /// Where a piece runs through itself, and where through others.
+    own: Vec<bool>,
+    others: Vec<bool>,
+}
+
+impl Tangle<'_> {
+    pub fn new<'a>(parts: &Parts<'a>, through: &Through) -> Tangle<'a> {
+        let own = itself(parts.mesh, through);
+        let others = through.difference(&own).copied().collect();
+        Tangle { piece: &parts.mesh.piece, own: parts.around(&own), others: parts.around(&others) }
+    }
+
+    /// Whether these points of two parts are in it.
+    pub fn holds(&self, points: &[usize]) -> bool {
+        let one = points.iter().all(|&v| self.piece[v] == self.piece[points[0]]);
+        points.iter().all(|&v| if one { self.own[v] } else { self.others[v] })
+    }
+}
+
 /// An error where there are more limits than there is room for.
 fn room(count: usize) -> Result<(), String> {
     if count <= MOST {
@@ -297,16 +321,16 @@ pub fn met(
 }
 
 /// Adds a limit for every two parts of the mesh that are near each other and share no point: a point and a triangle, or
-/// two edges. Within a `tangle`, where parts run through each other already, they are on no side worth keeping.
-/// `opened` is how the mesh was before, and `near` how many of their own cells apart they are at most, though never
-/// more than two rows: where cells are long and thin, many rows of the same surface would be other parts too.
+/// two edges, unless both are in the `tangle`. `opened` is how the mesh was before, and `near` how many of their own
+/// cells apart they are at most, though never more than two rows: where cells are long and thin, many rows of the same
+/// surface would be other parts too.
 pub fn gaps(
     out: &mut Vec<Limit>,
     parts: &Parts,
     co: &[V3],
     opened: &[V3],
     size: &[f64],
-    tangle: &[bool],
+    tangle: &Tangle,
     near: f64,
 ) -> Result<(), String> {
     let Parts { mesh, these, faces, points, edges } = parts;
@@ -326,8 +350,10 @@ pub fn gaps(
     let of_point = |&v: &usize, out: &mut Vec<Limit>| {
         for f in boxes.beside(span(&[v], co, reach[v])).into_iter().map(|i| faces[i]) {
             let face = &mesh.faces[f];
-            let tangled = tangle[v] && face.iter().all(|&w| tangle[w]);
-            if tangled || face.contains(&v) || !(these[v] || face.iter().any(|&w| these[w])) {
+            if face.contains(&v) || !(these[v] || face.iter().any(|&w| these[w])) {
+                continue;
+            }
+            if tangle.holds(&[&[v], face.as_slice()].concat()) {
                 continue;
             }
             for (i, three) in halves(face).enumerate() {
@@ -347,8 +373,7 @@ pub fn gaps(
         for other in boxes.beside(span(&[a, b], co, reach[a].min(reach[b]))).into_iter().filter(|&other| other > e) {
             let (c, d) = all[other];
             let ours = [a, b, c, d].iter().any(|&v| these[v]);
-            let tangled = [a, b, c, d].iter().all(|&v| tangle[v]);
-            if !ours || tangled || a == c || a == d || b == c || b == d {
+            if !ours || tangle.holds(&[a, b, c, d]) || a == c || a == d || b == c || b == d {
                 continue;
             }
             out.extend(limit((2, [a, b, c, d]), &|co| beside(co, (a, b), (c, d))));
