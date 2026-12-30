@@ -269,8 +269,10 @@ pub struct Among {
 }
 
 impl Among {
-    /// Every face with a point among `these` that has others beside it.
+    /// Every face that has others beside it and can come to look another way than they do where `these` points move: it
+    /// has one of them, or a face beside it has.
     pub fn all(mesh: &Mesh, these: &[bool]) -> Vec<Among> {
+        let moves = |face: usize| mesh.faces[face].iter().any(|&v| these[v]);
         let among = |face: usize| {
             let points = &mesh.faces[face];
             let beside = |(a, b): (usize, usize)| match mesh.faces_at(a, b) {
@@ -278,7 +280,7 @@ impl Among {
                 _ => None,
             };
             let beside: Vec<usize> = steps(points, true).into_iter().filter_map(beside).collect();
-            (points.iter().any(|&v| these[v]) && !beside.is_empty()).then_some(Among { face, beside })
+            (!beside.is_empty() && (moves(face) || beside.iter().any(|&f| moves(f)))).then_some(Among { face, beside })
         };
         (0..mesh.faces.len()).filter_map(among).collect()
     }

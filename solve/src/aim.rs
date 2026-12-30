@@ -319,8 +319,7 @@ impl Within<'_> {
             let mut turn = to.turn(&now.x, &vec![false; halved.len()])?;
             let mut aim = turn.within(&limits, &mut forces)?;
             // What would still meet on the way there joins the limits once, and faces that would turn over are held
-            // firmer. Where that is not enough, the points there go only a part of their way, and all others give way to
-            // that.
+            // firmer. Where that is not enough, the points there go only a part of their way, and the others follow.
             let mut joined = false;
             loop {
                 let co = places(&aim);
