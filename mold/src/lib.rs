@@ -25,7 +25,7 @@ mod spread;
 
 use std::collections::HashMap;
 
-use meshdesk_core::args::{Args, Command, Section, WORK};
+use meshdesk_core::args::{Args, Command, Section, WORK, text};
 use meshdesk_core::camera::SIDES;
 use meshdesk_core::faces::Worse;
 use meshdesk_core::pick::{self, At};
@@ -139,8 +139,7 @@ fn mark(args: &Args) -> Result<Vec<String>, String> {
     let mut edit = Session::edit(args.need("--work")?)?;
     let mut said = Vec::new();
     if let Some(path) = args.get("--rules") {
-        let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        marked::take_rules(&mut edit, text)?;
+        marked::take_rules(&mut edit, text(path)?)?;
     }
     if let Some(names) = args.get("--drop") {
         said.extend(marked::drop(&mut edit, names)?);
@@ -161,7 +160,7 @@ fn mark(args: &Args) -> Result<Vec<String>, String> {
 
 /// What a point is compared with: from where to where its share may be.
 fn ranges(path: &str) -> Result<HashMap<String, [f64; 2]>, String> {
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let text = text(path)?;
     let lines = text.lines().map(|line| line.split('#').next().unwrap_or_default());
     let lines = lines.map(|line| line.split_whitespace().collect::<Vec<_>>()).filter(|words| !words.is_empty());
     let range = |words: Vec<&str>| {

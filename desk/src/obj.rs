@@ -7,6 +7,7 @@ use std::fs;
 use std::path::Path;
 use std::rc::Rc;
 
+use meshdesk_core::npz;
 use meshdesk_core::session::{Session, named as print_of};
 use meshdesk_core::surface::triangles;
 use meshdesk_core::vec3::*;
@@ -453,7 +454,7 @@ pub fn save(session: &Session, co: Vec<V3>, anew: bool, out: &str) -> Result<Sav
         None => shift(&mut file, &own, &co, &names),
     };
     (saved.points, saved.faces) = (session.co.len(), session.faces.len());
-    fs::write(out, file.written(up)).map_err(|e| format!("{out}: {e}"))?;
+    npz::replace(Path::new(out), "obj.new", file.written(up).as_bytes(), true)?;
     if !session.regions().is_empty() {
         saved.notes.push("the selections stay in the working folder: an .obj has no place for them".into());
     }

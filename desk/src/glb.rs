@@ -30,7 +30,7 @@ pub fn read(path: &str) -> Result<Vec<Thing>, String> {
 
 fn parse(bytes: &[u8]) -> Result<Vec<Thing>, String> {
     let file = File::open(bytes)?;
-    let (places, shown) = file.places();
+    let (places, shown) = file.places()?;
     let mut out = Vec::new();
     for (number, node) in file.said.nodes().enumerate().filter(|&(number, _)| shown[number]) {
         let Some(mesh) = node.mesh() else { continue };
@@ -116,7 +116,7 @@ impl File<'_> {
     }
 
     /// Where every node stands, and whether the scene shows it.
-    fn places(&self) -> (Vec<Way>, Vec<bool>) {
+    fn places(&self) -> Result<(Vec<Way>, Vec<bool>), String> {
         let nodes: Vec<_> = self.said.nodes().collect();
         let mut top = vec![true; nodes.len()];
         nodes.iter().flat_map(|node| node.children()).for_each(|child| top[child.index()] = false);
@@ -125,13 +125,17 @@ impl File<'_> {
         let of_scene = |number: usize| roots.as_ref().is_none_or(|roots| roots.contains(&number));
         let (mut places, mut shown) = (vec![STILL; nodes.len()], vec![false; nodes.len()]);
         let mut open: Vec<_> = (0..nodes.len()).filter(|&k| top[k]).map(|k| (k, STILL, false)).collect();
+        let mut seen = vec![false; nodes.len()];
         while let Some((number, above, visible)) = open.pop() {
+            if std::mem::replace(&mut seen[number], true) {
+                return Err(format!("it is broken at nodes[{number}]: it hangs on more than one other"));
+            }
             let own = nodes[number].transform().matrix().map(|column| column.map(f64::from));
             places[number] = then(way(own), above);
             shown[number] = visible || of_scene(number);
             open.extend(nodes[number].children().map(|child| (child.index(), places[number], shown[number])));
         }
-        (places, shown)
+        Ok((places, shown))
     }
 
     /// The way of what follows each joint of a skin.

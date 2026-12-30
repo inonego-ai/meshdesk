@@ -44,6 +44,12 @@ pub fn run(sections: &'static [Section]) {
     }
 }
 
+/// What stands in a text file, without the mark that some programs put in front.
+pub fn text(path: &str) -> Result<String, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    Ok(text.strip_prefix('\u{feff}').map(str::to_string).unwrap_or(text))
+}
+
 fn answer(sections: &'static [Section]) -> Answer {
     let words: Result<Vec<String>, _> = std::env::args_os().skip(1).map(|word| word.into_string()).collect();
     let words = words.map_err(|word| format!("'{}' is not readable as text", word.display()))?;

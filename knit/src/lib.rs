@@ -19,7 +19,7 @@ mod widen;
 
 use std::collections::{HashMap, HashSet};
 
-use meshdesk_core::args::{Args, Command, Section, WORK};
+use meshdesk_core::args::{Args, Command, Section, WORK, text};
 use meshdesk_core::change::{Edit, Lost};
 use meshdesk_core::faces::Worse;
 use meshdesk_core::pick;
@@ -184,10 +184,10 @@ fn halves(session: &Session) -> usize {
 fn tell(args: &Args) -> Result<Vec<String>, String> {
     let work = args.need("--work")?;
     let Some(path) = args.get("--from") else { return told(&Session::open(work)?) };
-    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-    Plan::read(&text).map_err(|e| format!("{path}: {e}"))?;
+    let plan = text(path)?;
+    Plan::read(&plan).map_err(|e| format!("{path}: {e}"))?;
     let mut edit = Session::edit(work)?;
-    edit.set_note(NAME, "plan", text.into());
+    edit.set_note(NAME, "plan", plan.into());
     let said = told(&edit);
     // The plan is as it was written, so it is kept also when it does not work out yet.
     edit.commit("knit plan")?;
