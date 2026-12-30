@@ -294,7 +294,12 @@ fn stuck(session: &Session, weave: &Weave, counts: &count::Counts, wrong: &[usiz
     let made: Vec<(usize, usize)> = made(weave).into_iter().map(|k| (k, faces_of(session, weave, k))).collect();
     let again = |&k: &usize| !weave.parts[k].made && session.region(&weave.parts[k].part.name).is_ok();
     let again: Vec<usize> = (0..weave.parts.len()).filter(again).collect();
-    counts.stuck(wrong, &weave.parts, &made, &again)
+    counts.stuck(wrong, &weave.parts, &made, &again, |name| locked(session, name))
+}
+
+/// Whether a part has faces that are locked, so that it is not made again.
+fn locked(session: &Session, part: &str) -> bool {
+    session.region(part).is_ok_and(|region| region.locked)
 }
 
 /// Which parts get more cells because others are finer.
@@ -364,8 +369,7 @@ fn fill(args: &Args) -> Result<Vec<String>, String> {
     for name in args.get("--again").unwrap_or_default().split(',').map(str::trim).filter(|name| !name.is_empty()) {
         again.extend(mark::users(&edit, &plan, name)?);
     }
-    let locked = |name: &&str| edit.region(name).is_ok_and(|region| region.locked);
-    let locked: Vec<&str> = again.iter().map(String::as_str).filter(locked).collect();
+    let locked: Vec<&str> = again.iter().map(String::as_str).filter(|name| locked(&edit, name)).collect();
     if !locked.is_empty() {
         let locked = list(&locked);
         return Err(format!(
@@ -441,9 +445,10 @@ fn keep(edit: &mut Edit, plan: &Plan, again: &[String], filled: Filled) -> Resul
     let moved = mesh.points_to[same..].iter().any(Option::is_some);
     let text = edit.note(NAME, "plan").as_str().unwrap_or_default();
     let (text, gone) = plan::renumbered(text, &mesh.points_to);
-    // The lines get their names back below, with all of their points; only what others keep about one can be lost.
+    // These get their names back below, with all that belongs to them; only what others keep about one can be lost.
     let others = |name: &str| edit.settings(name).iter().any(|(section, _)| *section != NAME);
-    let bare: Vec<String> = lines.iter().map(|line| line.name.clone()).filter(|name| !others(name)).collect();
+    let back = lines.iter().map(|line| line.name.clone()).chain([NAME.into()]);
+    let bare: Vec<String> = back.filter(|name| !others(name)).collect();
     let mut unnamed = edit.rebuild(mesh)?;
     unnamed.retain(|lost| match lost {
         Lost::Name { name } => !bare.contains(name),

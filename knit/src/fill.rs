@@ -70,9 +70,11 @@ impl<'a> Weave<'a> {
         let mut lines = Lines::new(session, plan, ground, picks, cell);
         let (mut parts, mut made) = (Vec::new(), Made::default());
         for part in &plan.parts {
-            let stays = made::has(session, &part.name)? && !again.contains(&part.name);
+            let has = made::has(session, &part.name)?;
+            let stays = has && !again.contains(&part.name);
             if let Some(name) = plan.needs(part).iter().find(|name| !picks.contains_key(**name)) {
-                if stays {
+                // To make it again takes all of its points too.
+                if has {
                     return Err(format!(
                         "{} is made, but by the plan of now it also needs {name}; mark that",
                         part.name

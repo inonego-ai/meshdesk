@@ -103,11 +103,8 @@ impl Counts {
                 counts.want(lines, piece, 1.0, made)?;
             }
             let half = matches!(line.course, Course::Cut) && lines.halved(&line.name)?;
-            if half && count % 2 == 1 {
-                return Err(format!(
-                    "{} goes around both halves, which are alike, so its count has to be even and not {count}",
-                    line.name
-                ));
+            if half {
+                alike(&line.name, count)?;
             }
             let these = pieces.iter().map(|piece| counts.pieces[piece]).collect();
             counts.ties.push(Tie { these, those: Vec::new(), more: if half { count / 2 } else { count } });
@@ -199,8 +196,10 @@ impl Counts {
     }
 
     /// Why no numbers fit, and what lets them. `made` are the parts that have their faces, with how many these are,
-    /// and `again` those that would lose them.
-    pub fn stuck(&self, wrong: &[usize], parts: &[Laid], made: &[(usize, usize)], again: &[usize]) -> String {
+    /// and `again` those that would lose them. Those that are `locked` have to be opened first.
+    pub fn stuck(
+        &self, wrong: &[usize], parts: &[Laid], made: &[(usize, usize)], again: &[usize], locked: impl Fn(&str) -> bool,
+    ) -> String {
         let users = |piece: &Piece| -> Vec<usize> {
             made.iter().map(|made| made.0).filter(|&k| parts[k].pieces().any(|own| own == *piece)).collect()
         };
@@ -273,7 +272,12 @@ impl Counts {
         }
         let shown = found.iter().take(SHOWN).map(|set| {
             let names: Vec<&str> = again.iter().chain(set.iter()).map(name).collect();
-            format!("  meshdesk knit fill --again {}", names.join(","))
+            let fill = format!("meshdesk knit fill --again {}", names.join(","));
+            let locked: Vec<&str> = names.into_iter().filter(|name| locked(name)).collect();
+            match locked.is_empty() {
+                true => format!("  {fill}"),
+                false => format!("  meshdesk unlock {}, and then {fill}", locked.join(",")),
+            }
         });
         let shown: Vec<String> = shown.collect();
         match shown.len() {
@@ -284,6 +288,16 @@ impl Counts {
         said.extend(shown);
         said.join("\n")
     }
+}
+
+/// Refuses a count that a line around both halves cannot have.
+pub fn alike(line: &str, count: usize) -> Result<(), String> {
+    if count % 2 == 1 {
+        return Err(format!(
+            "{line} goes around both halves, which are alike, so its count has to be even and not {count}"
+        ));
+    }
+    Ok(())
 }
 
 /// How many ways out are told at most.

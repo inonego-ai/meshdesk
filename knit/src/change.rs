@@ -12,7 +12,7 @@ use meshdesk_core::session::{Body, Region, Session};
 use crate::plan::{self, Course, Part, Plan, Shape};
 use crate::rows::{self, Asked, Done, Strand};
 use crate::widen::{Widened, widen};
-use crate::{NAME, kept_plan, line, made};
+use crate::{NAME, count, kept_plan, line, made};
 
 /// The lines that get another number of cells.
 pub const CELLS: &str = "<line>=<n>...";
@@ -35,6 +35,9 @@ pub fn set(args: &Args) -> Result<Vec<String>, String> {
         let strand = find(&strands, name)?;
         if asked.iter().any(|asked| asked.strand == strand) {
             return Err(format!("{name} is asked for twice"));
+        }
+        if strands[strand].1.as_ref().is_ok_and(|strand| strand.half) {
+            count::alike(name, cells)?;
         }
         asked.push(Asked { strand, cells });
     }

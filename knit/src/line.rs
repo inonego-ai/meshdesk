@@ -705,7 +705,7 @@ impl<'a> Lines<'a> {
                 "{part}: from {a} to {b} the line {line} comes past {name}, which is another point of it; \
                  name them in turn"
             )),
-            (None, None) => self.straight(part, a, b),
+            (None, None) => self.straight(part, a, b, others),
         }
     }
 
@@ -724,12 +724,12 @@ impl<'a> Lines<'a> {
     }
 
     /// A line that no row of the plan names. Whoever asks for the same two points gets the same one.
-    fn straight(&mut self, part: &str, a: &str, b: &str) -> Result<Vec<Pass>, String> {
+    fn straight(&mut self, part: &str, a: &str, b: &str, others: &[String]) -> Result<Vec<Pass>, String> {
         let (from, to) = if self.rank(a) < self.rank(b) { (a, b) } else { (b, a) };
         let name = format!("{from} to {to}");
         if !self.runs.contains_key(&name) {
             let run = match number(from).zip(number(to)) {
-                Some((v, w)) => self.border(part, v, w)?,
+                Some((v, w)) => self.border(part, v, w, others)?,
                 None => self.over(from, to)?,
             };
             let run = run.map_or_else(|| self.through(&[from.into(), to.into()], &[], false), Ok)?;
@@ -780,24 +780,20 @@ impl<'a> Lines<'a> {
     }
 
     /// The open border of the mesh between two of its points, if there is one.
-    fn border(&mut self, part: &str, a: usize, b: usize) -> Result<Option<Run>, String> {
+    fn border(&mut self, part: &str, a: usize, b: usize, others: &[String]) -> Result<Option<Run>, String> {
         self.point(&format!("#{a}"))?;
         self.point(&format!("#{b}"))?;
         let open =
             |way: &Vec<usize>| way.windows(2).all(|edge| self.session.mesh.faces_at(edge[0], edge[1]).len() == 1);
         // The other way around the hole has the other corners on it.
-        let around: Vec<usize> = match self.plan.part(part).map(|part| &part.shape) {
-            Some(Shape::Region { points, .. }) => points.iter().filter_map(|name| number(name)).collect(),
-            _ => Vec::new(),
-        };
+        let around: Vec<usize> = others.iter().filter_map(|name| number(name)).collect();
         let clean = |way: &Vec<usize>| !way[1..way.len() - 1].iter().any(|v| around.contains(v));
-        let ways: Vec<Vec<usize>> = ways(&self.session.mesh, a, b).into_iter().filter(open).filter(clean).collect();
-        let Some(way) = ways.iter().min_by_key(|way| way.len()) else { return Ok(None) };
-        if ways.len() > 1 {
-            self.say(format!("{part}: the border goes two ways from #{a} to #{b}; the shorter one was taken"));
-        }
+        let ways = ways(&self.session.mesh, a, b).into_iter().filter(open).filter(clean).collect();
+        let way = shorter(self.session, ways)
+            .map_err(|ways| format!("{part}: the border goes two ways from #{a} to #{b}; {ways}"))?;
+        let Some(way) = way else { return Ok(None) };
         let stops = vec![(0, format!("#{a}")), (way.len() - 1, format!("#{b}"))];
-        self.of_mesh(way.clone(), false, stops).map(Some)
+        self.of_mesh(way, false, stops).map(Some)
     }
 
     /// What goes around a part.
@@ -843,8 +839,9 @@ impl<'a> Lines<'a> {
                 if a == c || b == d {
                     return Err(format!("{name}: its two lines meet at {}", if a == c { a } else { b }));
                 }
-                let ahead = self.between(name, &b, &d, &[])?;
-                let home = self.between(name, &c, &a, &[])?;
+                let around = [&a, &b, &c, &d].map(String::clone);
+                let ahead = self.between(name, &b, &d, &around)?;
+                let home = self.between(name, &c, &a, &around)?;
                 Ok(Sides::Four([first, ahead, back(&second), home]))
             }
         }
@@ -865,6 +862,25 @@ fn ways(mesh: &Mesh, a: usize, b: usize) -> Vec<Vec<usize>> {
     mesh.neighbors[a].iter().filter_map(way).collect()
 }
 
+/// The way that is clearly the shorter one, as on a ring there is always one more, the other way around. Where none is,
+/// what to do about it, with all of them.
+fn shorter(session: &Session, mut ways: Vec<Vec<usize>>) -> Result<Option<Vec<usize>>, String> {
+    let far = |way: &Vec<usize>| long(&way.iter().map(|&v| session.co[v]).collect::<Vec<V3>>(), false);
+    ways.sort_by(|one, other| far(one).total_cmp(&far(other)));
+    if let [short, next, ..] = &ways[..]
+        && far(next) <= CLEAR * far(short)
+    {
+        let shown = |way: &Vec<usize>| {
+            let first: Vec<String> = way.iter().take(6).map(usize::to_string).collect();
+            let rest = if way.len() > 6 { format!("-... to {}", way[way.len() - 1]) } else { String::new() };
+            format!("  {}{rest}", first.join("-"))
+        };
+        let shown: Vec<String> = ways.iter().map(shown).collect();
+        return Err(format!("name a point between them\n{}", shown.join("\n")));
+    }
+    Ok(ways.into_iter().next())
+}
+
 /// The points along edges of the mesh, straight from each of these to the next, the shorter way where there are two.
 pub fn on_mesh(session: &Session, points: &[String], closed: bool) -> Result<Vec<usize>, String> {
     let mesh = &session.mesh;
@@ -875,35 +891,13 @@ pub fn on_mesh(session: &Session, points: &[String], closed: bool) -> Result<Vec
     let mut line = Vec::new();
     for (a, b) in steps(&numbers, closed) {
         let clear = |way: &Vec<usize>| !way[1..way.len() - 1].iter().any(|v| numbers.contains(v));
-        let mut ways: Vec<Vec<usize>> = ways(mesh, a, b).into_iter().filter(clear).collect();
-        // On a ring there is always one more, the other way around.
-        let far = |way: &Vec<usize>| long(&way.iter().map(|&v| session.co[v]).collect::<Vec<V3>>(), false);
-        ways.sort_by(|one, other| far(one).total_cmp(&far(other)));
-        if let [short, next, ..] = &ways[..]
-            && far(next) > CLEAR * far(short)
-        {
-            ways.truncate(1);
-        }
-        match &ways[..] {
-            [way] => line.extend(&way[..way.len() - 1]),
-            [] => {
-                return Err(format!(
-                    "no line of the mesh goes straight from #{a} to #{b}; name the points where it turns"
-                ));
-            }
-            _ => {
-                let shown = |way: &Vec<usize>| {
-                    let first: Vec<String> = way.iter().take(6).map(usize::to_string).collect();
-                    let rest = if way.len() > 6 { format!("-... to {b}") } else { String::new() };
-                    format!("  {}{rest}", first.join("-"))
-                };
-                let shown: Vec<String> = ways.iter().map(shown).collect();
-                return Err(format!(
-                    "more than one line goes straight from #{a} to #{b}; name a point between them\n{}",
-                    shown.join("\n")
-                ));
-            }
-        }
+        let ways = ways(mesh, a, b).into_iter().filter(clear).collect();
+        let way = shorter(session, ways)
+            .map_err(|ways| format!("more than one line goes straight from #{a} to #{b}; {ways}"))?;
+        let way = way.ok_or_else(|| {
+            format!("no line of the mesh goes straight from #{a} to #{b}; name the points where it turns")
+        })?;
+        line.extend(&way[..way.len() - 1]);
     }
     if !closed {
         line.extend(numbers.last());
