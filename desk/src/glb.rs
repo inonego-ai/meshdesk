@@ -1,17 +1,21 @@
 //! Reading the points and triangles of a .glb file, with every node where it stands. All else in it, such as materials
 //! and textures, is passed over.
 
+use std::array::from_fn;
+use std::borrow::Cow;
 use std::fs;
 
+use gltf::accessor::{DataType, Item, Iter};
+use gltf::binary::{Error as Broken, Glb};
+use gltf::buffer::Source;
+use gltf::json::validation::{Error as Fault, Validate};
+use gltf::json::{Path, Root};
+use gltf::mesh::Mode;
+use gltf::{Accessor, Document, Primitive, Semantic, Skin};
 use meshdesk_core::system::{ALL, M3, matmul, scaled, times, transposed};
 use meshdesk_core::vec3::*;
-use serde_json::Value;
 
 use crate::file::{Thing, Up};
-
-const MAGIC: u32 = 0x4654_6C67;
-const JSON: u32 = 0x4E4F_534A;
-const BINARY: u32 = 0x004E_4942;
 
 /// Turned and sized first, then moved.
 type Way = (M3, V3);
@@ -26,138 +30,134 @@ pub fn read(path: &str) -> Result<Vec<Thing>, String> {
 
 fn parse(bytes: &[u8]) -> Result<Vec<Thing>, String> {
     let file = File::open(bytes)?;
-    let nodes = list(&file.said["nodes"]);
-    let (places, shown) = file.places(nodes);
+    let (places, shown) = file.places();
     let mut out = Vec::new();
-    for (number, node) in nodes.iter().enumerate().filter(|&(number, _)| shown[number]) {
-        let Some(mesh) = file.item("meshes", &node["mesh"]) else { continue };
-        let joints = file.item("skins", &node["skin"]).map(|skin| file.joints(skin, &places)).transpose()?;
+    for (number, node) in file.said.nodes().enumerate().filter(|&(number, _)| shown[number]) {
+        let Some(mesh) = node.mesh() else { continue };
+        let joints = node.skin().map(|skin| file.joints(&skin, &places)).transpose()?;
         let (mut co, mut triangles) = (Vec::new(), Vec::new());
-        for part in list(&mesh["primitives"]) {
-            file.part(part, places[number], joints.as_deref(), &mut co, &mut triangles)?;
+        for part in mesh.primitives() {
+            file.part(&part, places[number], joints.as_deref(), &mut co, &mut triangles)?;
         }
-        let name = node["name"].as_str().or(mesh["name"].as_str());
-        let name = name.map_or_else(|| format!("node {number}"), String::from);
+        let name = node.name().or(mesh.name()).map_or_else(|| format!("node {number}"), String::from);
         co.iter_mut().for_each(|p| *p = Up::Y.read(*p));
         out.push(Thing { name, co, triangles, origin: Up::Y.read(places[number].1) });
     }
     Ok(out)
 }
 
-fn list(value: &Value) -> &[Value] {
-    value.as_array().map_or(&[], Vec::as_slice)
-}
-
-fn index(value: &Value) -> Option<usize> {
-    value.as_u64().map(|number| number as usize)
-}
-
 fn then(first: Way, next: Way) -> Way {
     (matmul(&next.0, &first.0), add(times(&next.0, first.1), next.1))
 }
 
-/// Four columns of four numbers, one after the other, as they are in the file.
-fn way(columns: &[f64]) -> Option<Way> {
-    let column = |k: usize| Some([*columns.get(4 * k)?, *columns.get(4 * k + 1)?, *columns.get(4 * k + 2)?]);
-    Some((transposed(&[column(0)?, column(1)?, column(2)?]), column(3)?))
+/// Four columns of four numbers, as they are in the file.
+fn way(columns: [[f64; 4]; 4]) -> Way {
+    let [x, y, z, shift] = columns.map(|[a, b, c, _]| [a, b, c]);
+    (transposed(&[x, y, z]), shift)
 }
 
-/// Where a node is within the one above it.
-fn own_way(node: &Value) -> Way {
-    let numbers = |name: &str| list(&node[name]).iter().filter_map(Value::as_f64).collect::<Vec<_>>();
-    if let Some(way) = way(&numbers("matrix")) {
-        return way;
+/// Whether a fault keeps the meshes from being read.
+fn matters(at: &str, fault: Fault) -> bool {
+    let used = ["accessors", "bufferViews", "buffers", "meshes", "nodes", "scene", "skins"];
+    match fault {
+        Fault::IndexOutOfBounds | Fault::Oversize => used.iter().any(|part| at.starts_with(part)),
+        Fault::Invalid => at.starts_with("accessors") || at.ends_with(".mode"),
+        // What is missing is told where it is needed, and of what goes beyond the format most is not about the shape.
+        Fault::Missing | Fault::Unsupported => false,
     }
-    let three = |name: &str, usual: V3| numbers(name).try_into().unwrap_or(usual);
-    let [x, y, z, w] = numbers("rotation").try_into().unwrap_or([0.0, 0.0, 0.0, 1.0]);
-    let turn = [
-        [1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y - w * z), 2.0 * (x * z + w * y)],
-        [2.0 * (x * y + w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z - w * x)],
-        [2.0 * (x * z - w * y), 2.0 * (y * z + w * x), 1.0 - 2.0 * (x * x + y * y)],
-    ];
-    let size = three("scale", [1.0; 3]);
-    (turn.map(|row| [0, 1, 2].map(|k| row[k] * size[k])), three("translation", ZERO))
+}
+
+/// One row of a table of numbers.
+#[derive(Clone, Copy)]
+#[repr(transparent)]
+struct Row<T, const N: usize>([T; N]);
+
+impl<T: Item + Copy, const N: usize> Item for Row<T, N> {
+    fn from_slice(slice: &[u8]) -> Self {
+        Row(from_fn(|k| T::from_slice(&slice[k * size_of::<T>()..])))
+    }
+
+    fn zero() -> Self {
+        Row([T::zero(); N])
+    }
 }
 
 struct File<'a> {
-    said: Value,
-    binary: &'a [u8],
+    said: Document,
+    binary: Cow<'a, [u8]>,
 }
 
 impl File<'_> {
     fn open(bytes: &[u8]) -> Result<File<'_>, String> {
-        let word = |at: usize| Some(u32::from_le_bytes(*bytes.get(at..)?.first_chunk()?));
-        if word(0) != Some(MAGIC) {
-            return Err("it is not a .glb file".into());
-        }
-        if word(4) != Some(2) {
-            return Err("only version 2 of the format is read".into());
-        }
-        let (mut said, mut binary, mut at) = (None, &bytes[..0], 12);
-        while let (Some(size), Some(kind)) = (word(at), word(at + 4)) {
-            let data = bytes.get(at + 8..at + 8 + size as usize).ok_or("it ends too early")?;
-            match kind {
-                JSON => said = serde_json::from_slice(data).ok(),
-                BINARY => binary = data,
-                _ => {}
+        let file = Glb::from_slice(bytes).map_err(|e| match e {
+            gltf::Error::Binary(Broken::Magic(_)) => "it is not a .glb file".into(),
+            gltf::Error::Binary(Broken::Version(_)) => "only version 2 of the format is read".into(),
+            gltf::Error::Binary(Broken::Io(_) | Broken::Length { .. } | Broken::ChunkLength { .. }) => {
+                "it ends too early".into()
             }
-            at += 8 + size as usize;
+            other => other.to_string(),
+        })?;
+        let said =
+            Root::from_slice(&file.json).map_err(|e| format!("what it says about itself cannot be read: {e}"))?;
+        let mut first = None;
+        said.validate(&said, Path::new, &mut |at, fault| {
+            let at = at();
+            if first.is_none() && matters(at.as_str(), fault) {
+                first = Some(format!("it is broken at {at}: {fault}"));
+            }
+        });
+        match first {
+            Some(why) => Err(why),
+            None => Ok(File {
+                said: Document::from_json_without_validation(said),
+                binary: file.bin.unwrap_or_default(),
+            }),
         }
-        Ok(File { said: said.ok_or("what it says about itself cannot be read")?, binary })
-    }
-
-    fn item(&self, kind: &str, number: &Value) -> Option<&Value> {
-        self.said[kind].get(index(number)?)
     }
 
     /// Where every node stands, and whether the scene shows it.
-    fn places(&self, nodes: &[Value]) -> (Vec<Way>, Vec<bool>) {
-        let below = |node: &Value| list(&node["children"]).iter().filter_map(index).collect::<Vec<_>>();
+    fn places(&self) -> (Vec<Way>, Vec<bool>) {
+        let nodes: Vec<_> = self.said.nodes().collect();
         let mut top = vec![true; nodes.len()];
-        nodes.iter().flat_map(below).filter(|&child| child < nodes.len()).for_each(|child| top[child] = false);
-        let scene = self.item("scenes", &self.said["scene"]).or(self.said["scenes"].get(0));
-        let roots = scene.map(|scene| list(&scene["nodes"]).iter().filter_map(index).collect::<Vec<_>>());
+        nodes.iter().flat_map(|node| node.children()).for_each(|child| top[child.index()] = false);
+        let scene = self.said.default_scene().or_else(|| self.said.scenes().next());
+        let roots = scene.map(|scene| scene.nodes().map(|node| node.index()).collect::<Vec<_>>());
         let of_scene = |number: usize| roots.as_ref().is_none_or(|roots| roots.contains(&number));
         let (mut places, mut shown) = (vec![STILL; nodes.len()], vec![false; nodes.len()]);
         let mut open: Vec<_> = (0..nodes.len()).filter(|&k| top[k]).map(|k| (k, STILL, false)).collect();
         while let Some((number, above, visible)) = open.pop() {
-            places[number] = then(own_way(&nodes[number]), above);
+            let own = nodes[number].transform().matrix().map(|column| column.map(f64::from));
+            places[number] = then(way(own), above);
             shown[number] = visible || of_scene(number);
-            let known = below(&nodes[number]).into_iter().filter(|&child| child < nodes.len());
-            open.extend(known.map(|child| (child, places[number], shown[number])));
+            open.extend(nodes[number].children().map(|child| (child.index(), places[number], shown[number])));
         }
         (places, shown)
     }
 
     /// The way of what follows each joint of a skin.
-    fn joints(&self, skin: &Value, places: &[Way]) -> Result<Vec<Way>, String> {
-        let back = match skin["inverseBindMatrices"].is_null() {
-            true => Vec::new(),
-            false => self.numbers(&skin["inverseBindMatrices"], 16)?,
-        };
-        let joints = list(&skin["joints"]).iter().enumerate().map(|(k, joint)| {
-            let bound = back.get(16 * k..16 * k + 16).and_then(way).unwrap_or(STILL);
-            index(joint).and_then(|joint| places.get(joint)).map(|&place| then(bound, place))
-        });
-        joints.collect::<Option<_>>().ok_or_else(|| "a skin has a joint that is not there".into())
+    fn joints(&self, skin: &Skin, places: &[Way]) -> Result<Vec<Way>, String> {
+        let back = skin.inverse_bind_matrices().map(|table| self.numbers::<16>(table)).transpose()?;
+        let back = back.unwrap_or_default();
+        let bound = |k: usize| back.get(k).map_or(STILL, |row| way(from_fn(|c| from_fn(|r| row[4 * c + r]))));
+        Ok(skin.joints().enumerate().map(|(k, joint)| then(bound(k), places[joint.index()])).collect())
     }
 
     /// Add what one part of a mesh holds.
     fn part(
-        &self, part: &Value, place: Way, joints: Option<&[Way]>, co: &mut Vec<V3>, triangles: &mut Vec<[usize; 3]>,
+        &self, part: &Primitive, place: Way, joints: Option<&[Way]>, co: &mut Vec<V3>, triangles: &mut Vec<[usize; 3]>,
     ) -> Result<(), String> {
-        let mode = part["mode"].as_u64().unwrap_or(4);
-        // The others are dots and lines.
-        if !(4..=6).contains(&mode) {
+        let mode = part.mode();
+        if !matches!(mode, Mode::Triangles | Mode::TriangleStrip | Mode::TriangleFan) {
             return Ok(());
         }
-        if !part["extensions"]["KHR_draco_mesh_compression"].is_null() {
+        if part.extension_value("KHR_draco_mesh_compression").is_some() {
             return Err("its meshes are compressed (Draco), which is not read; export it without compression".into());
         }
-        let own: Vec<V3> = self.numbers(&part["attributes"]["POSITION"], 3)?.as_chunks().0.to_vec();
-        let corners: Vec<usize> = match part["indices"].is_null() {
-            true => (0..own.len()).collect(),
-            false => self.numbers(&part["indices"], 1)?.into_iter().map(|v| v as usize).collect(),
+        let own = part.get(&Semantic::Positions).ok_or("a mesh in it has no points")?;
+        let own: Vec<V3> = self.numbers(own)?;
+        let corners: Vec<usize> = match part.indices() {
+            None => (0..own.len()).collect(),
+            Some(table) => self.numbers(table)?.into_iter().map(|[v]| v as usize).collect(),
         };
         if corners.iter().any(|&v| v >= own.len()) {
             return Err("a face has a point that is not there".into());
@@ -170,9 +170,11 @@ impl File<'_> {
         let first = co.len();
         co.extend(own.iter().zip(&ways).map(|(&p, (turn, shift))| add(times(turn, p), *shift)));
         let found: Vec<[usize; 3]> = match mode {
-            4 => corners.as_chunks().0.to_vec(),
+            Mode::Triangles => corners.as_chunks().0.to_vec(),
             // In a strip every second one is wound the other way.
-            5 => corners.windows(3).enumerate().map(|(k, w)| [w[k % 2], w[1 - k % 2], w[2]]).collect(),
+            Mode::TriangleStrip => {
+                corners.windows(3).enumerate().map(|(k, w)| [w[k % 2], w[1 - k % 2], w[2]]).collect()
+            }
             _ => corners.windows(2).skip(1).map(|w| [corners[0], w[0], w[1]]).collect(),
         };
         let found = found.into_iter().filter(|[a, b, c]| a != b && b != c && c != a);
@@ -186,17 +188,15 @@ impl File<'_> {
     }
 
     /// The way of each point that follows joints, by how much it follows which.
-    fn carried(&self, part: &Value, joints: &[Way], count: usize) -> Result<Vec<Way>, String> {
+    fn carried(&self, part: &Primitive, joints: &[Way], count: usize) -> Result<Vec<Way>, String> {
         let mut out = vec![([ZERO; 3], ZERO); count];
         let mut whole = vec![0.0; count];
         for set in 0.. {
-            let (which, much) = (format!("JOINTS_{set}"), format!("WEIGHTS_{set}"));
-            let of = &part["attributes"];
-            if of[&which].is_null() || of[&much].is_null() {
-                break;
-            }
-            let (which, much) = (self.numbers(&of[&which], 4)?, self.numbers(&of[&much], 4)?);
-            for (k, (&joint, &much)) in which.iter().zip(&much).enumerate().filter(|(_, (_, much))| **much > 0.0) {
+            let (which, much) = (part.get(&Semantic::Joints(set)), part.get(&Semantic::Weights(set)));
+            let (Some(which), Some(much)) = (which, much) else { break };
+            let (which, much) = (self.numbers::<4>(which)?, self.numbers::<4>(much)?);
+            let (which, much) = (which.as_flattened(), much.as_flattened());
+            for (k, (&joint, &much)) in which.iter().zip(much).enumerate().filter(|(_, (_, much))| **much > 0.0) {
                 let way = joints.get(joint as usize).ok_or("a point follows a joint that is not there")?;
                 let sum = out.get_mut(k / 4).ok_or("a mesh has weights for more points than it has")?;
                 let turn = scaled(&way.0, much);
@@ -211,63 +211,47 @@ impl File<'_> {
         Ok(out.into_iter().zip(whole).map(even).collect())
     }
 
-    /// The numbers of a table that has `width` in each row.
-    fn numbers(&self, accessor: &Value, width: usize) -> Result<Vec<f64>, String> {
+    /// The numbers of a table that has `N` in each row.
+    fn numbers<const N: usize>(&self, table: Accessor) -> Result<Vec<[f64; N]>, String> {
+        // What stands for 1 where numbers are parts of a whole.
+        match table.data_type() {
+            DataType::I8 => self.rows::<i8, N>(table, 127.0),
+            DataType::U8 => self.rows::<u8, N>(table, 255.0),
+            DataType::I16 => self.rows::<i16, N>(table, 32767.0),
+            DataType::U16 => self.rows::<u16, N>(table, 65535.0),
+            DataType::U32 => self.rows::<u32, N>(table, 1.0),
+            DataType::F32 => self.rows::<f32, N>(table, 1.0),
+        }
+    }
+
+    fn rows<T: Item + Copy + Into<f64>, const N: usize>(
+        &self, table: Accessor, full: f64,
+    ) -> Result<Vec<[f64; N]>, String> {
         let broken = || "a table of numbers in it cannot be read".to_string();
-        let table = self.item("accessors", accessor).ok_or_else(broken)?;
-        if !table["sparse"].is_null() {
-            return Err("a table of numbers in it is stored sparsely, which is not read".into());
-        }
-        let (kind, count) = (table["componentType"].as_u64(), index(&table["count"]).ok_or_else(broken)?);
-        let columns = match table["type"].as_str() {
-            Some("SCALAR") => 1,
-            Some("VEC3") => 3,
-            Some("VEC4") => 4,
-            Some("MAT4") => 16,
-            _ => 0,
-        };
-        // How long one number is, and what stands for 1 where they are parts of a whole.
-        let (size, full) = match kind {
-            Some(5120) => (1, 127.0),
-            Some(5121) => (1, 255.0),
-            Some(5122) => (2, 32767.0),
-            Some(5123) => (2, 65535.0),
-            Some(5125) => (4, 1.0),
-            Some(5126) => (4, 1.0),
-            _ => return Err(broken()),
-        };
-        if columns != width {
+        let (count, normalized) = (table.count(), table.normalized());
+        if table.dimensions().multiplicity() != N {
             return Err(broken());
         }
-        let view = self.item("bufferViews", &table["bufferView"]).ok_or_else(broken)?;
+        let sparse = table.sparse().map(|own| [own.indices().view(), own.values().view()]);
         let packed = ["EXT_meshopt_compression", "KHR_meshopt_compression"];
-        if packed.iter().any(|name| !view["extensions"][name].is_null()) {
-            return Err("its meshes are compressed (meshopt), which is not read; export it without compression".into());
+        for view in table.view().into_iter().chain(sparse.into_iter().flatten()) {
+            if packed.iter().any(|name| view.extension_value(name).is_some()) {
+                let why = "its meshes are compressed (meshopt), which is not read; export it without compression";
+                return Err(why.into());
+            }
+            if !matches!(view.buffer().source(), Source::Bin) {
+                return Err("its numbers are in another file; export it as one .glb".into());
+            }
         }
-        if self.item("buffers", &view["buffer"]).is_none_or(|buffer| !buffer["uri"].is_null()) {
-            return Err("its numbers are in another file; export it as one .glb".into());
+        if count == 0 {
+            return Ok(Vec::new());
         }
-        let start = index(&view["byteOffset"]).unwrap_or(0) + index(&table["byteOffset"]).unwrap_or(0);
-        let step = index(&view["byteStride"]).unwrap_or(size * width);
-        let part = if table["normalized"].as_bool() == Some(true) { full } else { 1.0 };
-        let one = |at: usize| -> Option<f64> {
-            let bytes = self.binary.get(at..at + size)?;
-            let number = match (kind, bytes) {
-                (Some(5120), &[a]) => f64::from(a as i8),
-                (Some(5121), &[a]) => f64::from(a),
-                (Some(5122), &[a, b]) => f64::from(i16::from_le_bytes([a, b])),
-                (Some(5123), &[a, b]) => f64::from(u16::from_le_bytes([a, b])),
-                (Some(5125), &[a, b, c, d]) => f64::from(u32::from_le_bytes([a, b, c, d])),
-                (_, &[a, b, c, d]) => f64::from(f32::from_le_bytes([a, b, c, d])),
-                _ => return None,
-            };
-            Some((number / part).max(if part > 1.0 { -1.0 } else { f64::MIN }))
+        let rows = Iter::<Row<T, N>>::new(table, |_| Some(&*self.binary)).ok_or_else(broken)?;
+        let number = |number: T| match normalized {
+            true => (number.into() / full).max(-1.0),
+            false => number.into(),
         };
-        // A table that says it is longer than the file is not worth the room.
-        if count.saturating_mul(size) > self.binary.len() {
-            return Err(broken());
-        }
-        let all = (0..count).flat_map(|row| (0..width).map(move |k| start + row * step + k * size));
-        all.map(one).collect::<Option<_>>().ok_or_else(broken)
+        let rows: Vec<[f64; N]> = rows.map(|row| row.0.map(number)).collect();
+        if rows.len() == count { Ok(rows) } else { Err(broken()) }
     }
 }

@@ -2,7 +2,10 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::boxes::{Tree, Within, span};
+use parry3d_f64::partitioning::{Bvh, BvhNode};
+use parry3d_f64::query::{PointQuery, Ray};
+
+use crate::boxes::{bounds, span, tree};
 use crate::mesh::key;
 use crate::vec3::*;
 
@@ -46,9 +49,8 @@ pub struct Hit {
 }
 
 pub struct Surface {
-    /// In the order of the tree.
     triangles: Vec<Triangle>,
-    tree: Tree,
+    tree: Bvh,
     /// How far a place that looks the same way as the point is searched for.
     reach: f64,
 }
@@ -65,14 +67,14 @@ impl Surface {
     }
 
     pub fn new(co: &[V3], triangles: impl Iterator<Item = [usize; 3]>, reach: f64) -> Surface {
-        let mut triangles: Vec<Triangle> = triangles
+        let triangles: Vec<Triangle> = triangles
             .map(|corners| (corners, corners.map(|v| co[v])))
             .map(|(corners, at)| Triangle { corners, at, normal: cross(sub(at[1], at[0]), sub(at[2], at[0])) })
             .filter(|t| norm(t.normal) > 0.0)
             .map(|t| Triangle { normal: unit(t.normal), ..t })
             .collect();
-        let place = |t: &Triangle| add(add(t.at[0], t.at[1]), t.at[2]);
-        let tree = Tree::new(&mut triangles, |t| span(&[0, 1, 2], &t.at, 0.0), place);
+        // A flat box has no inside, so rounding must not close it.
+        let tree = tree(triangles.iter().map(|t| span(&[0, 1, 2], &t.at, reach * 1e-9)));
         Surface { triangles, tree, reach }
     }
 
@@ -92,97 +94,50 @@ impl Surface {
     /// The first place that a line of sight meets, whichever way the surface looks there.
     pub fn seen(&self, from: V3, way: V3) -> Option<Hit> {
         let way = unit(way);
-        let mut best: Option<Hit> = None;
-        let mut todo = vec![0];
-        while let Some(at) = todo.pop() {
-            let (lowest, highest) = self.tree.span(at);
-            // Between which distances the line is in the box.
-            let (mut near, mut far) = (0.0f64, best.map_or(f64::MAX, |hit| hit.distance));
-            for k in 0..3 {
-                let (low, high) = (lowest[k] - from[k], highest[k] - from[k]);
-                if way[k] != 0.0 {
-                    let (one, other) = (low / way[k], high / way[k]);
-                    (near, far) = (near.max(one.min(other)), far.min(one.max(other)));
-                } else if low > 0.0 || high < 0.0 {
-                    far = -1.0;
-                }
-            }
-            // A flat box has no inside, so rounding must not close it.
-            if near > far + self.reach * 1e-9 {
-                continue;
-            }
-            let own = match self.tree.within(at) {
-                Within::Halves(halves) => {
-                    todo.extend(halves);
-                    continue;
-                }
-                Within::Things(own) => own,
-            };
-            for triangle in &self.triangles[own] {
-                let [a, b, c] = triangle.at;
-                let (one, two, off) = (sub(b, a), sub(c, a), sub(from, a));
-                let (side, turned) = (cross(way, two), cross(off, one));
-                let whole = dot(one, side);
-                if whole == 0.0 {
-                    continue;
-                }
-                let (u, v, distance) = (dot(off, side) / whole, dot(way, turned) / whole, dot(two, turned) / whole);
-                let inside = u >= -1e-9 && v >= -1e-9 && u + v <= 1.0 + 1e-9 && distance >= 0.0;
-                if inside && best.is_none_or(|hit| distance < hit.distance) {
-                    let spot = Spot { corners: triangle.corners, parts: [1.0 - u - v, u, v] };
-                    let place = add(from, scale(way, distance));
-                    best = Some(Hit { place, normal: triangle.normal, distance, spot });
-                }
-            }
-        }
-        best
+        let ray = Ray::new(from.into(), way.into());
+        let meets = |i: u32, _| meets(&self.triangles[i as usize].at, from, way);
+        let (i, (distance, parts)) = self.tree.find_best(f64::MAX, |node, most| node.cast_ray(&ray, most), meets)?;
+        let Triangle { corners, normal, .. } = self.triangles[i as usize];
+        Some(Hit { place: add(from, scale(way, distance)), normal, distance, spot: Spot { corners, parts } })
     }
 
     /// Where triangles meet they are equally near; the one that looks most like the point counts.
     fn nearest(&self, point: V3, normal: V3, facing: f64, reach: f64) -> Option<Hit> {
-        let same = self.reach * 1e-6;
-        let mut best: Option<(Hit, f64)> = None;
-        let mut todo = vec![(0, 0.0)];
-        while let Some((at, away)) = todo.pop() {
-            let limit = best.map_or(reach, |(hit, _)| hit.distance + same);
-            if away > limit {
-                continue;
-            }
-            let own = match self.tree.within(at) {
-                Within::Halves(halves) => {
-                    let mut halves = halves.map(|half| (half, self.away(half, point)));
-                    halves.sort_by(|a, b| b.1.total_cmp(&a.1));
-                    todo.extend(halves);
-                    continue;
-                }
-                Within::Things(own) => own,
-            };
-            for triangle in &self.triangles[own] {
-                let looks = dot(triangle.normal, normal);
-                if looks <= facing {
-                    continue;
-                }
-                let (place, parts) = nearest_on(&triangle.at, point);
-                let distance = distance(place, point);
-                let better = match best {
-                    None => distance <= reach,
-                    Some((hit, before)) => {
-                        distance < hit.distance - same || (distance <= hit.distance + same && looks > before)
-                    }
-                };
-                if better {
-                    let spot = Spot { corners: triangle.corners, parts };
-                    best = Some((Hit { place, normal: triangle.normal, distance, spot }, looks));
-                }
-            }
-        }
-        best.map(|(hit, _)| hit)
+        let hit = |i: u32| {
+            let &Triangle { corners, at, normal: own } = &self.triangles[i as usize];
+            let looks = dot(own, normal);
+            (looks > facing).then(|| {
+                let (place, parts) = nearest_on(&at, point);
+                let spot = Spot { corners, parts };
+                (Hit { place, normal: own, distance: distance(place, point), spot }, looks)
+            })
+        };
+        let away = |node: &BvhNode, _| node.aabb().distance_to_local_point(point.into(), true);
+        let (_, least) = self.tree.find_best(reach, away, |i, _| hit(i).map(|(hit, _)| hit.distance))?;
+        let within = least + self.reach * 1e-6;
+        let near = bounds((point.map(|x| x - within), point.map(|x| x + within)));
+        let near = self.tree.intersect_aabb(&near).filter_map(|i| Some((i, hit(i)?)));
+        // Of those that look alike too, the first one counts, in whatever order the tree has them.
+        let better = |(i, (_, looks)): &(u32, (Hit, f64)), (j, (_, before)): &(u32, (Hit, f64))| {
+            looks > before || (looks == before && i < j)
+        };
+        near.filter(|(_, (hit, _))| hit.distance <= within)
+            .reduce(|best, next| if better(&next, &best) { next } else { best })
+            .map(|(_, (hit, _))| hit)
     }
+}
 
-    fn away(&self, branch: usize, point: V3) -> f64 {
-        let (low, high) = self.tree.span(branch);
-        norm([0, 1, 2].map(|k| (low[k] - point[k]).max(point[k] - high[k]).max(0.0)))
+/// How far along a line of sight a triangle is met, and how much of each corner is in the place.
+fn meets(&[a, b, c]: &[V3; 3], from: V3, way: V3) -> Option<(f64, V3)> {
+    let (one, two, off) = (sub(b, a), sub(c, a), sub(from, a));
+    let (side, turned) = (cross(way, two), cross(off, one));
+    let whole = dot(one, side);
+    if whole == 0.0 {
+        return None;
     }
+    let (u, v, distance) = (dot(off, side) / whole, dot(way, turned) / whole, dot(two, turned) / whole);
+    let inside = u >= -1e-9 && v >= -1e-9 && u + v <= 1.0 + 1e-9 && distance >= 0.0;
+    inside.then_some((distance, [1.0 - u - v, u, v]))
 }
 
 /// The place on a triangle nearest to a point, and how much of each corner is in it.

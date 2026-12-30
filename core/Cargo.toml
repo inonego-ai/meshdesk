@@ -8,4 +8,5 @@ publish.workspace = true
 
 [dependencies]
 crc32fast = "1.5"
+parry3d-f64 = { version = "0.31", default-features = false, features = ["required-features", "std", "alloc"] }
 serde_json.workspace = true
